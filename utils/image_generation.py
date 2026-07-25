@@ -102,13 +102,22 @@ def _find_job_ids(data) -> list[str]:
     the response looking for anything that looks like a job id, under
     any of the common key names. The raw response is printed either way
     so you can see exactly what came back and adjust if needed.
+
+    Skips "notice"/"preset" keys entirely — Higgsfield sometimes returns
+    a preset_recommendation notice instead of a job, which carries its
+    own unrelated "id" field (the preset's id, not a job id). Walking
+    into it caused a real bug: polling job_status on a preset id for the
+    full timeout window since it was never a real job.
     """
     found = []
     keys_of_interest = {"jobId", "job_id", "id"}
+    skip_keys = {"notice", "preset"}
 
     def _walk(node):
         if isinstance(node, dict):
             for key, value in node.items():
+                if key in skip_keys:
+                    continue
                 if key in keys_of_interest and isinstance(value, str):
                     found.append(value)
                 else:
@@ -180,6 +189,40 @@ def _find_urls(data) -> list[str]:
 
     _walk(data)
     return found
+
+
+def generation_succeeded(results, url_key: str) -> bool:
+    """
+    Check whether a generate_image()/generate_video() result list
+    actually finished successfully, rather than assuming it did.
+
+    This exists because the brain previously always said "generated
+    successfully" regardless of outcome — including when a job timed
+    out after polling (status stuck at "timed_out_after_polling") or
+    came back as an unresolved notice (e.g. a preset recommendation with
+    no job at all). Callers should use this before telling the user
+    their image/video is ready.
+
+    url_key is "_image_urls" or "_video_urls" (the convenience key
+    _generate_image_async/_generate_video_async attach when a result URL
+    was found).
+    """
+    if not results:
+        return False
+
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+
+        if item.get(url_key):
+            return True
+
+        generation = item.get("generation") if isinstance(item.get("generation"), dict) else item
+        status = str(generation.get("status", "")).lower()
+        if status == "completed":
+            return True
+
+    return False
 
 
 async def _generate_image_async(

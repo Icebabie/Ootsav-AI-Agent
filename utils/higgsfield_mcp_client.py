@@ -244,6 +244,13 @@ class HiggsfieldMCP:
         1. media_upload -> presigned upload_url + media_id
         2. PUT the raw bytes to upload_url ourselves
         3. media_confirm -> finalizes the upload
+
+        CONFIRMED LIVE RESPONSE SHAPE (from a real failure log): even for
+        a single file, media_upload wraps its result in a batch-style
+        "uploads" list:
+            {"uploads": [{"upload_url": ..., "media_id": ..., "url": ...}]}
+        The original code only checked for flat top-level upload_url/
+        media_id keys and crashed on this. Both shapes are handled below.
         """
         file_path = Path(path)
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
@@ -254,8 +261,14 @@ class HiggsfieldMCP:
         )
         data = _extract_result_data(upload_result)
 
-        upload_url = data.get("upload_url") or data.get("uploadUrl")
-        media_id = data.get("media_id") or data.get("mediaId") or data.get("id")
+        # Real shape: {"uploads": [{...}]}. Unwrap it if present.
+        entry = data
+        uploads = data.get("uploads")
+        if isinstance(uploads, list) and uploads:
+            entry = uploads[0]
+
+        upload_url = entry.get("upload_url") or entry.get("uploadUrl")
+        media_id = entry.get("media_id") or entry.get("mediaId") or entry.get("id")
 
         if not upload_url or not media_id:
             raise RuntimeError(
@@ -279,7 +292,21 @@ class HiggsfieldMCP:
         result = await self.call_tool("media_import_url", {"url": url, "type": "image"})
         data = _extract_result_data(result)
 
-        media_id = data.get("media_id") or data.get("mediaId") or data.get("id")
+        # Defensive: media_upload turned out to wrap its result in a
+        # list under a key (see upload_local_file above) even for a
+        # single item — check for the same pattern here just in case,
+        # though it hasn't been observed failing yet.
+        entry = data
+        for wrapper_key in ("media", "medias", "imports"):
+            wrapped = data.get(wrapper_key)
+            if isinstance(wrapped, list) and wrapped:
+                entry = wrapped[0]
+                break
+            if isinstance(wrapped, dict):
+                entry = wrapped
+                break
+
+        media_id = entry.get("media_id") or entry.get("mediaId") or entry.get("id")
         if not media_id:
             raise RuntimeError(
                 f"Unexpected media_import_url response shape, please inspect: {data}"

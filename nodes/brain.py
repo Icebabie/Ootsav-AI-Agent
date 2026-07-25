@@ -18,7 +18,7 @@ from utils.workflow import (
     get_workflow_instruction
 )
 from utils.graph_runner import run_creative_workflow
-from utils.image_generation import extract_job_id
+from utils.image_generation import extract_job_id, generation_succeeded
 
 from config import MAX_IMAGE_REFERENCE_IMAGES, MAX_VIDEO_REFERENCE_IMAGES
 
@@ -235,20 +235,38 @@ def handle_generation(intent, reference_images=None, on_prompt_ready=None):
     print("\nCreative Workflow Result\n")
     print(creative_result)
 
-    reply = AIMessage(
-        content=(
-            "Your creative has been generated successfully!\n\n"
-            "Take a look at it and let me know if you'd like to make any changes."
-        )
+    generated_images = creative_result.get("generated_images", [])
+    generated_videos = creative_result.get("generated_videos", [])
+
+    succeeded = (
+        generation_succeeded(generated_videos, "_video_urls")
+        if _is_reel(intent)
+        else generation_succeeded(generated_images, "_image_urls")
     )
+
+    if succeeded:
+        reply = AIMessage(
+            content=(
+                "Your creative has been generated successfully!\n\n"
+                "Take a look at it and let me know if you'd like to make any changes."
+            )
+        )
+    else:
+        reply = AIMessage(
+            content=(
+                "This one didn't finish generating in the time I waited for it — "
+                "it may still complete in the background. Please check your "
+                "Higgsfield dashboard in a few minutes, or ask me to try again."
+            )
+        )
 
     return {
         "messages": [reply],
         "user_intent": intent,
         "conversation_stage": "reviewing_image",
 
-        "generated_images": creative_result.get("generated_images", []),
-        "generated_videos": creative_result.get("generated_videos", []),
+        "generated_images": generated_images,
+        "generated_videos": generated_videos,
         "final_prompt": creative_result["final_prompt"],
 
         # The initial-collection reference images have now been used —
@@ -359,17 +377,35 @@ def handle_review(state, on_prompt_ready=None):
                 "messages": [reply],
             }
 
-        reply = AIMessage(
-            content=(
-                "I've updated it based on your feedback.\n\n"
-                "Take a look and let me know if you'd like to make any more changes."
-            )
+        generated_images = creative_result.get("generated_images", state.get("generated_images", []))
+        generated_videos = creative_result.get("generated_videos", state.get("generated_videos", []))
+
+        succeeded = (
+            generation_succeeded(generated_videos, "_video_urls")
+            if is_reel
+            else generation_succeeded(generated_images, "_image_urls")
         )
+
+        if succeeded:
+            reply = AIMessage(
+                content=(
+                    "I've updated it based on your feedback.\n\n"
+                    "Take a look and let me know if you'd like to make any more changes."
+                )
+            )
+        else:
+            reply = AIMessage(
+                content=(
+                    "This update didn't finish generating in the time I waited for it — "
+                    "it may still complete in the background. Please check your "
+                    "Higgsfield dashboard in a few minutes, or ask me to try again."
+                )
+            )
 
         return {
             "messages": [reply],
-            "generated_images": creative_result.get("generated_images", state.get("generated_images", [])),
-            "generated_videos": creative_result.get("generated_videos", state.get("generated_videos", [])),
+            "generated_images": generated_images,
+            "generated_videos": generated_videos,
             "final_prompt": creative_result["final_prompt"],
             # Consumed — clear so a stale upload doesn't linger into the
             # next edit round.

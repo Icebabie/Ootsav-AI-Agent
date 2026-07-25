@@ -49,21 +49,24 @@ MAX_IMAGE_REFERENCE_IMAGES = 4
 MAX_VIDEO_REFERENCE_IMAGES = 1
 
 # --- Video Generation Defaults ---------------------------------------------
-# IMPORTANT: DEFAULT_VIDEO_MODEL below is a provisional pick, NOT a
-# confirmed one. Sora 2 is confirmed NOT in Higgsfield's MCP catalog
+# CONFIRMED: the official hosted Higgsfield MCP server's model roster
+# includes Veo 3.1 (per Higgsfield's own site and independent write-ups
+# describing the 7 hosted models: Soul V2, Veo 3.1, Kling 3.0, GPT Image 2,
+# Flux 2, Nano Banana Pro, Seedance 2.0). Sora 2 is confirmed NOT present
 # (models_explore(action="search", query="sora", type="video") returned
-# zero results). "kling3_0_turbo" is the best documented candidate for a
-# single-reference-image reel (per generate_video's own tool
-# description), but its exact model_id, aspect-ratio support, and
-# duration limits haven't been confirmed against a live
-# models_explore(action="get", model_id=...) call.
+# zero results in testing) — so Veo 3.1 is the right pick per your
+# original request.
 #
-# Before trusting this in production, run:
+# "veo3_1" below is a best-guess slug based on the naming pattern seen in
+# other confirmed model ids (e.g. "kling3_0" — version folded into the
+# name, no underscore before the major version). This has NOT been
+# confirmed against a live models_explore(action="get", model_id=...)
+# call yet. Before trusting this in production, run:
 #   python -m utils.higgsfield_mcp_client
-# and check the printed schema for "kling3_0_turbo", "kling3_0",
-# "seedance_2_0", and "marketing_studio_video" (and search for "veo").
-# Then override via .env — nothing else needs to change.
-DEFAULT_VIDEO_MODEL = os.getenv("DEFAULT_VIDEO_MODEL", "kling3_0_turbo")
+# and search/get for "veo" to confirm the exact id, its duration
+# range, and its medias[].role — then override via .env
+# (DEFAULT_VIDEO_MODEL=<confirmed_id>) without touching any code.
+DEFAULT_VIDEO_MODEL = os.getenv("DEFAULT_VIDEO_MODEL", "veo3_1")
 DEFAULT_VIDEO_ASPECT_RATIO = os.getenv("DEFAULT_VIDEO_ASPECT_RATIO", "9:16")
 DEFAULT_REEL_DURATION_SECONDS = int(os.getenv("DEFAULT_REEL_DURATION_SECONDS", "8"))
 

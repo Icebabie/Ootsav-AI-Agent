@@ -22,6 +22,7 @@ let renderedCount = 0;           // how many entries of messages[] are in the DO
 const renderedImageUrls = new Set();
 const renderedVideoUrls = new Set();
 let currentSlateEl = null;       // the in-progress Director's Slate, if any
+let typingEl = null;              // the "..." typing indicator bubble, if showing
 
 const STAGE_LABELS = {
   collecting_required_fields: "collecting brief",
@@ -52,6 +53,28 @@ function addStatus(text) {
   messagesEl.appendChild(el);
   scrollToBottom();
   return el;
+}
+
+function showTyping() {
+  if (typingEl) return typingEl; // already showing
+  const el = document.createElement("div");
+  el.className = "bubble typing";
+  el.innerHTML = `
+    <span class="typing-dot"></span>
+    <span class="typing-dot"></span>
+    <span class="typing-dot"></span>
+  `;
+  messagesEl.appendChild(el);
+  scrollToBottom();
+  typingEl = el;
+  return el;
+}
+
+function hideTyping() {
+  if (typingEl) {
+    typingEl.remove();
+    typingEl = null;
+  }
 }
 
 function addSlate(prompt) {
@@ -139,6 +162,7 @@ function renderFullState(state) {
   renderedImageUrls.clear();
   renderedVideoUrls.clear();
   renderedCount = 0;
+  typingEl = null; // the node above was just wiped out with innerHTML = ""
 
   for (const m of state.messages) {
     addBubble(m.role === "user" ? "user" : "assistant", m.content);
@@ -157,6 +181,7 @@ async function sendMessage(text) {
   textInputEl.disabled = true;
   sendBtn.disabled = true;
   currentSlateEl = null;
+  showTyping();
 
   let response;
   try {
@@ -166,6 +191,7 @@ async function sendMessage(text) {
       body: JSON.stringify({ text }),
     });
   } catch (err) {
+    hideTyping();
     addStatus(`Couldn't reach the server: ${err}`);
     textInputEl.disabled = false;
     sendBtn.disabled = false;
@@ -201,12 +227,15 @@ async function sendMessage(text) {
     }
   }
 
+  hideTyping();
   textInputEl.disabled = false;
   sendBtn.disabled = false;
   textInputEl.focus();
 }
 
 function handleEvent(eventName, data) {
+  hideTyping(); // any real event means something is actually happening now
+
   if (eventName === "status") {
     addStatus(data.message);
   } else if (eventName === "director_prompt") {

@@ -97,6 +97,43 @@ async def _generate_video_async(
         pprint(submit_data)
         print()
 
+        # Higgsfield sometimes recognizes the prompt as matching one of
+        # its own style presets and returns a *recommendation* instead of
+        # submitting a job — e.g.:
+        #   {"notice": {"type": "preset_recommendation",
+        #                "data": {"preset": {"id": ...},
+        #                         "retry_literal_with": {"declined_preset_id": ...}}}}
+        # This isn't a job at all. The previous version didn't check for
+        # this, so its generic job-id scanner picked up the *preset's*
+        # "id" field and polled job_status on it for 40 rounds until it
+        # timed out — since that id was never a real job. Detect this
+        # notice explicitly and retry once, asking the server to
+        # generate literally instead of using the preset.
+        notice = submit_data.get("notice") if isinstance(submit_data, dict) else None
+        if isinstance(notice, dict) and notice.get("type") == "preset_recommendation":
+            declined_preset_id = (
+                notice.get("data", {})
+                .get("retry_literal_with", {})
+                .get("declined_preset_id")
+            )
+            print(
+                f"Server suggested a style preset instead of generating "
+                f"literally (declined_preset_id={declined_preset_id}). "
+                f"Retrying once, asking it to generate literally."
+            )
+
+            if declined_preset_id:
+                params["declined_preset_id"] = declined_preset_id
+
+            submit_result = await higgsfield_mcp.call_tool(
+                "generate_video", {"params": params}
+            )
+            submit_data = _extract_result_data(submit_result)
+
+            print("Raw submit response (after declining the preset)")
+            pprint(submit_data)
+            print()
+
         job_ids = _find_job_ids(submit_data)
 
         if not job_ids:

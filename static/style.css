@@ -67,6 +67,12 @@ button, input {
 .app {
   display: grid;
   grid-template-columns: 280px 1fr;
+  grid-template-rows: 100vh;   /* pin the single row to the viewport — without
+                                   this, an implicit grid row sizes to its
+                                   tallest item's content height, which is
+                                   what let the sidebar grow along with the
+                                   chat and pushed "Start a new creative"
+                                   out of view instead of staying fixed. */
   height: 100vh;
   overflow: hidden;
 }
@@ -80,6 +86,8 @@ button, input {
   display: flex;
   flex-direction: column;
   gap: 28px;
+  min-height: 0;      /* required for overflow-y:auto to actually scroll
+                          instead of the sidebar growing to fit content */
   overflow-y: auto;
 }
 
@@ -229,6 +237,9 @@ button, input {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;      /* same fix as .sidebar — lets .messages' flex:1 +
+                          overflow-y:auto actually scroll internally
+                          instead of growing the whole page */
 }
 
 .chat-header {
