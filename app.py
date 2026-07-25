@@ -16,6 +16,7 @@ def main():
 
         "final_prompt": "",
         "generated_images": [],
+        "generated_videos": [],
         "reference_images": [],
     }
 

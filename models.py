@@ -10,6 +10,13 @@ class UserIntent(BaseModel):
     design_preference: Optional[str] = None
     additional_context: Optional[list[str]] = None
 
+    # Reel/video-specific — only relevant when content_type is a reel.
+    # Left null for any other content_type.
+    reel_hook: Optional[str] = None
+    voiceover_preference: Optional[str] = None
+    video_length_seconds: Optional[int] = None
+
+
 class ReviewIntent(BaseModel):
     action: Literal[
         "accept",

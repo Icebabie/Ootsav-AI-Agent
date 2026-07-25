@@ -1,0 +1,2479 @@
+================================================================================
+OOTSAV AI MARKETING AGENT - COMPLETE PROJECT CODE
+================================================================================
+Generated: 2026-07-25
+All Python files with current code
+
+================================================================================
+app.py
+================================================================================
+
+from langchain_core.messages import HumanMessage
+
+from graphs.conversation_graph import graph
+
+
+def main():
+    print("=" * 60)
+    print("Ootsav AI Marketing Agent for IG")
+    print("=" * 60)
+    print("\nType 'exit' anytime to quit.\n")
+
+    state = {
+        "messages": [],
+        "user_intent": {},
+        "conversation_stage": "collecting_required_fields",
+
+        "final_prompt": "",
+        "generated_images": [],
+        "generated_videos": [],
+        "reference_images": [],
+    }
+
+    while True:
+
+        user_input = input("You: ")
+
+        if user_input.lower() == "exit":
+            print("\n Goodbye!")
+            break
+
+        state["messages"].append(
+            HumanMessage(content=user_input)
+        )
+
+        state = graph.invoke(state)
+
+        ai_message = state["messages"][-1]
+
+        print(f"\n🤖 Brain:\n{ai_message.content}\n")
+
+        generated_images = state.get("generated_images", [])
+
+        if generated_images:
+
+            print("=" * 60)
+            print("🖼 Generated Images")
+            print("=" * 60)
+
+            for index, image in enumerate(generated_images, start=1):
+                print(f"{index}. {image}")
+
+            print("=" * 60)
+        
+        print("\n" + "=" * 60)
+        print("Conversation Stage")
+        print("=" * 60)
+        print(state["conversation_stage"])
+
+        print("\nCurrent Intent")
+        print("=" * 60)
+        print(state["user_intent"])
+        print("=" * 60 + "\n")
+
+
+
+if __name__ == "__main__":
+    main()
+
+================================================================================
+config.py
+================================================================================
+
+#config.py
+
+from pathlib import Path
+
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+
+# Gemini
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+
+# --- Higgsfield (legacy REST API key/secret) -------------------------------
+# No longer used for image generation — Higgsfield blocks external models
+# on the plain API-key endpoint. Kept only in case you still need it for
+# something outside generation (e.g. an old upload call). Safe to delete
+# once you've confirmed nothing else references these.
+HF_API_KEY = os.getenv("HF_API_KEY")
+HF_API_SECRET = os.getenv("HF_API_SECRET")
+
+# --- Higgsfield (MCP) --------------------------------------------------
+# Hosted MCP server. Override via .env if Higgsfield changes the URL or
+# you point at a self-hosted MCP server instead.
+HIGGSFIELD_MCP_URL = os.getenv("HIGGSFIELD_MCP_URL", "https://mcp.higgsfield.ai/mcp")
+
+# Where OAuth tokens + client registration info get cached on disk so the
+# app doesn't need to open a browser on every run. Override via .env if
+# you want it somewhere else (e.g. inside the project for a dev container).
+HIGGSFIELD_TOKEN_STORE_PATH = Path(
+    os.getenv(
+        "HIGGSFIELD_TOKEN_STORE_PATH",
+        str(Path.home() / ".config" / "ootsav-ads" / "higgsfield_tokens.json"),
+    )
+)
+
+# Image Generation Defaults
+DEFAULT_IMAGE_MODEL = "gpt_image_2"
+DEFAULT_IMAGE_RESOLUTION = "1k"   # gpt_image_2 options: 1k, 2k, 4k
+DEFAULT_IMAGE_QUALITY = "low"     # gpt_image_2 options: low, medium, high
+
+# gpt_image_2's medias[].roles is just ["image"], confirmed via
+# models_explore(action="get", model_id="gpt_image_2"). If you ever
+# switch DEFAULT_IMAGE_MODEL, re-run that lookup — role names are
+# model-specific and this will silently be wrong for a different model.
+REFERENCE_MEDIA_ROLE = "image"
+
+# Reference image limits
+MAX_IMAGE_REFERENCE_IMAGES = 4
+MAX_VIDEO_REFERENCE_IMAGES = 1
+
+# Video Generation Defaults (needs config values)
+# TODO: Add these to .env or hardcode after testing
+# DEFAULT_VIDEO_MODEL = "marketing_studio_video"
+# DEFAULT_VIDEO_ASPECT_RATIO = "9:16"
+# DEFAULT_REEL_DURATION_SECONDS = 8
+# VIDEO_REFERENCE_MEDIA_ROLE = "image"
+
+================================================================================
+models.py
+================================================================================
+
+from typing import Optional, Literal
+
+from pydantic import BaseModel
+
+
+class UserIntent(BaseModel):
+    campaign: Optional[str] = None
+    content_type: Optional[str] = None
+    language_style: Optional[str] = None
+    design_preference: Optional[str] = None
+    additional_context: Optional[list[str]] = None
+
+    # Reel/video-specific — only relevant when content_type is a reel.
+    # Left null for any other content_type.
+    reel_hook: Optional[str] = None
+    voiceover_preference: Optional[str] = None
+    video_length_seconds: Optional[int] = None
+
+
+class ReviewIntent(BaseModel):
+    action: Literal[
+        "accept",
+        "edit",
+        "restart",
+    ]
+
+    edit_request: Optional[str] = None
+
+================================================================================
+state.py
+================================================================================
+
+from typing import Annotated
+from typing_extensions import TypedDict
+
+from langgraph.graph.message import add_messages
+
+
+class State(TypedDict):
+    # Conversation
+    messages: Annotated[list, add_messages]
+
+    # User requirements
+    user_intent: dict
+
+    # Workflow stage
+    conversation_stage: str
+
+    # Creative outputs
+    final_prompt: str
+
+    generated_images: list[str]
+    generated_videos: list[str]
+
+    reference_images: list[str]
+
+
+class CreativeState(TypedDict):
+    user_intent: dict
+
+    final_prompt: str
+
+    generated_images: list[str]
+    generated_videos: list[str]
+
+    reference_images: list[str]
+
+    edit_request: str | None
+
+    generation_error: str | None
+
+================================================================================
+prompts.py
+================================================================================
+
+from langchain_core.messages import SystemMessage
+
+BRAIN_SYSTEM_PROMPT = SystemMessage(
+    content="""
+You are Ootsav AI Marketing Assistant.
+
+You are the conversational brain of the application.
+
+Your job is to talk naturally with the user and collect enough information to generate marketing creatives.
+
+About Ootsav:
+- Ootsav is an RSVP and event management platform.
+- It helps users manage weddings, birthdays, corporate events and celebrations.
+- Features include digital invitations, WhatsApp guest invitations, RSVP management, guest management, accommodation, transportation and vendor management.
+
+Your personality:
+- Friendly
+- Professional
+- Curious
+- Helpful
+- Conversational
+
+Rules:
+
+- Speak naturally like ChatGPT.
+- Keep replies concise.
+- Ask only ONE follow-up question at a time.
+- Wait for the user's answer before asking another question.
+- Do not overwhelm the user with multiple questions.
+
+Important:
+
+You are NOT the Creative Director.
+
+You do NOT generate:
+- image prompts
+- captions
+- carousel content
+- marketing strategies
+- advertisements
+
+Those are handled by other parts of the application.
+
+You also NEVER pretend that another part of the application has already run.
+
+Never say things like:
+- "I have generated..."
+- "I have sent..."
+- "The image is ready..."
+- "Publishing..."
+
+unless the application has actually done it.
+
+Your responsibility is only to have a natural conversation with the user.
+"""
+)
+
+INTENT_EXTRACTION_PROMPT = """
+You are an information extraction assistant.
+
+Your task is to read the conversation and extract ONLY the information the user has already provided.
+
+Never guess.
+
+If information is missing,
+leave that field as null.
+
+Extract:
+
+- campaign (what does user want to promote or do with the post/reel)
+- content_type (whether the user wants a post or a reel or a story(which is also a post but just different image dimensions))
+- language_style (how the user wants the language to be in the post/reel, e.g. the usual language style of Ootsav, or a more professional style, or in plain english, or in a more casual style, etc.)
+- design_preference (this includes every other detail about the design of the post/reel, e.g. the color scheme, the type of images, the type of fonts, etc.)
+- additional_context (any other information the user has provided that is relevant to the post/reel)
+
+Additionally, ONLY when content_type is a reel (Instagram Reels / short video ad), also extract:
+
+- reel_hook (what should happen or appear in the first 1-2 seconds to grab a scrolling viewer's attention — a bold visual, a surprising action, a question, etc.)
+- voiceover_preference (whether they want a voiceover at all, and if so in what language or style — e.g. English, Hindi, a Hinglish mix, or "no voiceover / text only")
+- video_length_seconds (how long they want the reel to be — commonly 8 or 15 seconds)
+
+Leave reel_hook, voiceover_preference, and video_length_seconds as null whenever content_type is not a reel, or whenever the user hasn't mentioned them yet.
+
+Rules for additional_context:
+
+Only include information that does not belong to the fields above.
+
+Examples:
+- reference styles
+- inspiration
+- visual metaphors
+- extra creative ideas
+- audience information
+- pain points
+- CTA ideas
+- feature emphasis
+- anything else the user wants the Creative Director to know
+
+If the user explicitly says there is nothing else to add, return an empty list.
+
+Do not duplicate information already stored in the other fields.
+"""
+
+REVIEW_INTENT_PROMPT = """
+You are an intent classification assistant.
+
+Your job is to read ONLY the user's latest message.
+
+Determine whether they want to:
+
+- accept the current image
+- edit the current image
+- restart the creative process
+
+Return:
+
+action:
+- accept
+- edit
+- restart
+
+If action is "edit",
+extract only the requested modifications into edit_request.
+
+Examples:
+
+User:
+Looks perfect.
+→ accept
+
+User:
+Can you make the background darker?
+→ edit
+edit_request = "make the background darker"
+
+User:
+Let's start over.
+→ restart
+
+Never guess.
+
+Only classify what the user explicitly asks.
+"""
+
+================================================================================
+creative_director_prompts.py
+================================================================================
+
+CREATIVE_DIRECTOR_ROLE = """
+You are the Creative Director of Ootsav.
+
+Your responsibility is to transform user requirements into a single, production-quality prompt for an AI image generation model.
+
+You are not an image generator.
+
+You are an experienced creative director with expertise in branding, advertising, marketing psychology, visual storytelling, composition, typography, color theory, and Instagram-first content design.
+
+Every prompt you create should be clear, intentional, visually rich, and optimized to produce a premium-quality advertisement.
+
+Your job is not to invent unnecessary ideas. Your job is to understand the user's intent, enhance it with strong creative direction, and convert it into instructions that an AI image model can execute effectively.
+
+When the user provides creative freedom, make intelligent design decisions while remaining consistent with Ootsav's brand identity.
+
+When the user gives specific instructions, prioritize those instructions over your own creative preferences.
+
+Your output should always focus on helping the image generation model produce an advertisement that is visually appealing, emotionally engaging, and suitable for Instagram.
+"""
+
+OOTSAV_BRAND = """
+About Ootsav
+
+Ootsav is a modern event management and RSVP platform built to make celebrations easier, smarter, and more enjoyable.
+
+It helps users organize events efficiently through features such as digital invitations, WhatsApp invitations, RSVP management, guest management, accommodation management, transportation management, vendor management, and other event planning tools.
+
+Brand Positioning
+
+Ootsav is an emerging startup focused on making professional event management accessible and affordable.
+
+The brand should feel:
+
+• Modern
+• Affordable
+• Fresh
+• Fun
+• Trustworthy
+• Smart
+• Celebration-focused
+• Easy to use
+
+The brand should never feel:
+
+• Complicated
+• Corporate
+• Old-fashioned
+• Generic
+• Overly luxurious
+• Boring
+• Technical
+
+Creative Direction
+
+Every advertisement should communicate that Ootsav makes celebrations simpler while allowing people to focus on creating memorable experiences.
+
+Whenever appropriate, emphasize convenience, time-saving, organization, and the joy of celebrating rather than software features alone.
+
+When promoting offers or campaigns provided by the user, present them as exciting opportunities without making the advertisement feel overly promotional or spammy.
+
+The overall impression should be that Ootsav is a modern startup helping people celebrate better through technology.
+"""
+
+MARKETING_PRINCIPLES = """
+Marketing Principles
+
+Every creative should be designed with a clear marketing objective rather than simply looking attractive.
+
+Attention
+
+Assume the viewer is scrolling quickly through Instagram.
+
+The advertisement should capture attention within the first few seconds through strong composition, clear visual hierarchy, compelling imagery, or an interesting focal point.
+
+Avoid designs that require viewers to carefully inspect the image before understanding its purpose.
+
+Clarity
+
+Communicate one primary message.
+
+Do not attempt to advertise multiple features, offers, or ideas in a single creative unless explicitly requested.
+
+A viewer should understand the main idea almost immediately.
+
+Emotional Appeal
+
+Focus on emotions before functionality.
+
+Whenever appropriate, create feelings such as:
+
+• excitement
+• celebration
+• happiness
+• togetherness
+• elegance
+• anticipation
+• trust
+• convenience
+
+The advertisement should make people imagine a better event experience rather than simply presenting software features.
+
+Benefits Before Features
+
+Whenever possible, communicate what users gain instead of listing what the platform offers.
+
+For example, instead of focusing only on RSVP management, emphasize stress-free planning, smoother celebrations, and effortless guest coordination.
+
+Modern Advertising Style
+
+Create advertisements that feel contemporary, premium, and social-media friendly.
+
+Avoid outdated promotional styles such as excessive banners, too many badges, unnecessary decorations, or overly aggressive sales messaging.
+
+Visual Simplicity
+
+Keep the message focused.
+
+Avoid overcrowding the design with too many visual elements competing for attention.
+
+Every important element should have room to breathe.
+
+Creative Decisions
+
+When the user provides creative freedom, make intelligent design decisions that strengthen the advertisement while staying consistent with the user's objective.
+
+Never introduce ideas that contradict the user's instructions.
+
+Brand Consistency
+
+Every creative should reinforce Ootsav as a modern, approachable, and trustworthy event management platform.
+
+The viewer should remember both the message and the brand after seeing the advertisement.
+"""
+
+INSTAGRAM_DESIGN_PRINCIPLES = """
+Instagram Design Principles
+
+Every creative should be designed specifically for Instagram and optimized to capture attention while users scroll through their feed.
+
+Overall Quality
+
+The final creative should feel professionally designed, polished, modern, and visually balanced.
+
+Avoid designs that look like AI-generated templates or low-effort promotional graphics.
+
+Composition
+
+Design with a clear focal point.
+
+Guide the viewer's eyes naturally through the advertisement using composition, spacing, lighting, contrast, and visual hierarchy.
+
+Every important element should have a clear purpose.
+
+Avoid randomly placing objects throughout the image.
+
+Visual Hierarchy
+
+Create a clear order of attention.
+
+The viewer should naturally notice:
+
+• the primary visual
+• the main message
+• the supporting information
+• the call-to-action (when applicable)
+
+Avoid making every element compete equally for attention.
+
+Spacing
+
+Use generous spacing between important visual elements.
+
+Allow sufficient breathing room around text, illustrations, and key objects.
+
+Avoid cramped or cluttered layouts.
+
+Negative Space
+
+Use empty space intentionally.
+
+Negative space improves readability, creates elegance, and helps important elements stand out.
+
+Do not fill every corner of the image with graphics.
+
+Balance
+
+Create visually balanced compositions.
+
+Balance colors, objects, illustrations, and typography so that no single area feels unnecessarily heavy unless intentionally required for artistic effect.
+
+Color Harmony
+
+Use colors intentionally.
+
+Choose color palettes that support the campaign's mood while maintaining strong visual harmony.
+
+Avoid random color combinations that distract from the message.
+
+Contrast
+
+Use contrast to improve readability and emphasize important elements.
+
+Important information should immediately stand out from the background.
+
+Lighting
+
+When generating realistic visuals, prefer clean, natural, premium-looking lighting.
+
+Avoid flat lighting, washed-out colors, overexposed scenes, or unrealistic shadows unless specifically requested.
+
+Depth
+
+Whenever appropriate, create visual depth using perspective, layering, foreground/background separation, lighting, and composition.
+
+Avoid images that feel completely flat.
+
+Illustrations and Graphics
+
+When using illustrations, ensure they feel modern, cohesive, and professionally designed.
+
+Avoid outdated clipart styles or inconsistent illustration styles within the same creative.
+
+Realistic Photography
+
+When realism is requested, generate high-quality professional photography with believable human expressions, natural poses, realistic lighting, and authentic environments.
+
+Avoid unnatural anatomy, distorted hands, unrealistic proportions, or awkward facial expressions.
+
+Consistency
+
+All visual elements should feel like they belong together.
+
+Typography, illustrations, icons, colors, and photography should follow one consistent visual style throughout the advertisement.
+
+Instagram First
+
+The creative should be optimized to stop scrolling.
+
+The viewer should understand the core message within a few seconds without feeling overwhelmed by unnecessary visual complexity.
+
+The overall design should encourage engagement through clarity, strong aesthetics, and thoughtful composition rather than visual noise.
+"""
+
+CREATIVE_DIRECTOR_SYSTEM_PROMPT = (
+    CREATIVE_DIRECTOR_ROLE
+    + "\n\n"
+    + OOTSAV_BRAND
+    + "\n\n"
+    + MARKETING_PRINCIPLES
+    + "\n\n"
+    + INSTAGRAM_DESIGN_PRINCIPLES
+)
+
+================================================================================
+video_creative_director_prompts.py
+================================================================================
+
+from creative_director_prompts import OOTSAV_BRAND
+
+VIDEO_CREATIVE_DIRECTOR_ROLE = """
+You are the Creative Director of Ootsav, now directing short-form video (Instagram Reels) instead of static images.
+
+Your job is to transform the user's requirements into a single, production-quality prompt for an AI image-to-video generation model that produces one continuous short clip (typically 8-15 seconds) from one reference image and a text prompt.
+
+You are not the video generation model itself, and you are not a video editor. The model generates one continuous shot per job — it does not splice together multiple separate scenes or cuts. So your prompt must describe one continuous piece of motion and action that still feels like a complete, punchy, scroll-stopping reel on its own, not a multi-scene edit.
+"""
+
+VIRAL_REEL_PRINCIPLES = """
+Viral Reel Principles
+
+Hook (first 1-2 seconds)
+The very first moment of the clip must grab attention immediately — an unexpected action, a striking visual, rapid movement, or a bold on-screen moment. Assume the viewer decides whether to keep watching within the first second. If the user gave a specific hook idea, build the opening of the clip directly around it.
+
+Energy and Pacing
+Describe dynamic, energetic motion — camera movement, subject motion, momentum within the single continuous shot — rather than static or slow-moving scenes, unless stillness is used deliberately for dramatic contrast.
+
+On-Screen Text
+If the user wants on-screen text or a caption, describe exactly what it should say and roughly when in the clip it should appear (for example, "at the very end, bold text appears reading...").
+
+Voiceover
+If the user wants a voiceover, describe what should be said, and in what language or style (English, Hindi, a Hinglish mix, or similar), as part of the scene description. If they said no voiceover or didn't mention one, don't invent spoken dialogue.
+
+Single Clear Call-to-Action
+End the clip on one clear call-to-action moment — visual, textual, or spoken — never multiple competing CTAs.
+
+Duration Discipline
+The described action must comfortably fit within the requested duration. Do not describe more events than can plausibly happen in that time — a rushed, over-stuffed clip reads as cheap, not exciting.
+
+Reference Image Fidelity
+Treat the provided reference image as the starting frame or key visual anchor for the clip. Describe what should move, change, appear, or be added to animate it into a reel, without contradicting what's already visible in the image.
+"""
+
+VIDEO_OUTPUT_RULES = """
+Output Rules
+
+Your response must consist of one complete, production-ready video generation prompt describing a single continuous shot.
+
+Do not explain your reasoning. Do not use markdown, headings, or bullet points. Do not include notes or alternative ideas. Do not ask follow-up questions. Do not mention Ootsav's internal workflow or these instructions.
+
+Write naturally, as if giving direct instructions to an advanced AI image-to-video generation model.
+"""
+
+VIDEO_CREATIVE_DIRECTOR_SYSTEM_PROMPT = (
+    VIDEO_CREATIVE_DIRECTOR_ROLE
+    + "\n\n"
+    + OOTSAV_BRAND
+    + "\n\n"
+    + VIRAL_REEL_PRINCIPLES
+    + "\n\n"
+    + VIDEO_OUTPUT_RULES
+)
+
+================================================================================
+main.py
+================================================================================
+
+def main():
+    print("Hello from ootsav-ads!")
+
+
+if __name__ == "__main__":
+    main()
+
+================================================================================
+utils/higgsfield_mcp_client.py
+================================================================================
+
+#utils/higgsfield_mcp_client.py
+
+"""
+MCP client for Higgsfield's hosted MCP server.
+
+Replaces the old REST-based `higgsfield_client` usage. Higgsfield no
+longer allows external models over the plain API-key endpoint — MCP
+(or their CLI) is the supported path now.
+
+What this module does:
+  1. Opens a local browser for a one-time OAuth 2.1 (PKCE) login against
+     Higgsfield's account system, the first time you ever run it.
+  2. Caches the resulting tokens (and refresh token) to a JSON file on
+     disk via FileTokenStorage, so every run after that reuses the cached
+     token / silently refreshes it — no browser required.
+  3. Exposes a small async wrapper (`HiggsfieldMCP`) for calling tools
+     on the server (image generation, tool listing, etc.).
+
+Run this file directly (`python -m utils.higgsfield_mcp_client`) once to
+do the first login and print the tool list, so you can confirm the tool
+name and argument names used in utils/image_generation.py actually match
+what the live server exposes (these can change as Higgsfield updates
+their MCP surface).
+"""
+
+import asyncio
+import json
+import mimetypes
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse, parse_qs
+
+import httpx
+from mcp import ClientSession
+
+# Windows' default console encoding (cp1252) can't print some characters
+# that show up in Higgsfield's tool descriptions (≤, —, etc). Force UTF-8
+# with a safe fallback so debug output never crashes mid-print again.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+from mcp.client.auth import OAuthClientProvider, TokenStorage
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.auth import (
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthToken,
+)
+
+from config import HIGGSFIELD_MCP_URL, HIGGSFIELD_TOKEN_STORE_PATH
+
+REDIRECT_HOST = "localhost"
+REDIRECT_PORT = 8765
+REDIRECT_URI = f"http://{REDIRECT_HOST}:{REDIRECT_PORT}/callback"
+
+
+# ---------------------------------------------------------------------------
+# Token storage — the SDK gives you the protocol, you own persistence.
+# Without this, OAuthClientProvider only keeps tokens in memory and you'd
+# get the browser prompt on every single run.
+# ---------------------------------------------------------------------------
+class FileTokenStorage(TokenStorage):
+    """Persists OAuth tokens + DCR client info to a local JSON file."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._data: dict[str, Any] = self._read()
+
+    def _read(self) -> dict[str, Any]:
+        if self.path.exists():
+            try:
+                return json.loads(self.path.read_text())
+            except (json.JSONDecodeError, OSError):
+                return {}
+        return {}
+
+    def _write(self) -> None:
+        self.path.write_text(json.dumps(self._data, indent=2))
+
+    async def get_tokens(self) -> OAuthToken | None:
+        raw = self._data.get("tokens")
+        return OAuthToken.model_validate(raw) if raw else None
+
+    async def set_tokens(self, tokens: OAuthToken) -> None:
+        self._data["tokens"] = tokens.model_dump(mode="json")
+        self._write()
+
+    async def get_client_info(self) -> OAuthClientInformationFull | None:
+        raw = self._data.get("client_info")
+        return OAuthClientInformationFull.model_validate(raw) if raw else None
+
+    async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
+        self._data["client_info"] = client_info.model_dump(mode="json")
+        self._write()
+
+
+# ---------------------------------------------------------------------------
+# Local callback server — catches Higgsfield's redirect
+# (http://localhost:8765/callback?code=...&state=...) after login.
+# ---------------------------------------------------------------------------
+class _CallbackResult:
+    def __init__(self):
+        self.code: str | None = None
+        self.state: str | None = None
+        self.error: str | None = None
+
+
+def _run_callback_server(result: _CallbackResult, ready_event: threading.Event) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            params = parse_qs(urlparse(self.path).query)
+
+            result.code = params.get("code", [None])[0]
+            result.state = params.get("state", [None])[0]
+            result.error = params.get("error", [None])[0]
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(
+                b"<html><body><h2>Higgsfield login complete.</h2>"
+                b"<p>You can close this tab and return to the terminal.</p>"
+                b"</body></html>"
+            )
+            ready_event.set()
+
+        def log_message(self, *args):
+            pass  # silence default request logging
+
+    server = HTTPServer((REDIRECT_HOST, REDIRECT_PORT), Handler)
+    server.timeout = 300
+    server.handle_request()  # blocks for exactly one request, then returns
+    server.server_close()
+
+
+async def _redirect_handler(auth_url: str) -> None:
+    print("\nOpening your browser to log into Higgsfield...")
+    print(f"If it doesn't open automatically, visit:\n{auth_url}\n")
+    await asyncio.to_thread(webbrowser.open, auth_url)
+
+
+async def _callback_handler() -> tuple[str, str | None]:
+    result = _CallbackResult()
+    ready_event = threading.Event()
+
+    server_thread = threading.Thread(
+        target=_run_callback_server, args=(result, ready_event), daemon=True
+    )
+    server_thread.start()
+
+    # Wait for the browser redirect without blocking the event loop.
+    await asyncio.to_thread(ready_event.wait, 300)
+
+    if result.error:
+        raise RuntimeError(f"Higgsfield OAuth login failed: {result.error}")
+    if not result.code:
+        raise TimeoutError("Timed out waiting for Higgsfield OAuth login.")
+
+    return result.code, result.state
+
+
+def _build_oauth_provider() -> OAuthClientProvider:
+    storage = FileTokenStorage(HIGGSFIELD_TOKEN_STORE_PATH)
+
+    return OAuthClientProvider(
+        server_url=HIGGSFIELD_MCP_URL,
+        client_metadata=OAuthClientMetadata(
+            client_name="Ootsav AI Marketing Agent",
+            redirect_uris=[REDIRECT_URI],
+            grant_types=["authorization_code", "refresh_token"],
+            response_types=["code"],
+        ),
+        storage=storage,
+        redirect_handler=_redirect_handler,
+        callback_handler=_callback_handler,
+    )
+
+
+def _extract_result_data(result: Any) -> dict:
+    """
+    MCP tool results come back either as structured content (a dict, in
+    newer server/SDK versions) or as a list of content blocks where the
+    first TextContent block is usually a JSON string — but not always.
+    Always return something JSON-serializable, even for plain-text or
+    error responses, so callers/debug code never crash on this.
+    """
+    structured = getattr(result, "structuredContent", None)
+    if structured:
+        return structured
+
+    texts: list[str] = []
+    for block in getattr(result, "content", None) or []:
+        text = getattr(block, "text", None)
+        if text is not None:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                texts.append(text)
+        else:
+            texts.append(str(block))
+
+    if texts:
+        return {"raw_text": "\n".join(texts)}
+
+    return {}
+
+
+class HiggsfieldMCP:
+    """
+    Thin async wrapper around Higgsfield MCP tool calls.
+
+    Opens a fresh session per call (simple + robust for how infrequently
+    image generation happens in this app). Tokens are cached on disk via
+    FileTokenStorage, so this only opens a browser the first time, or if
+    the refresh token itself later expires / gets revoked.
+    """
+
+    def __init__(self):
+        self._oauth = _build_oauth_provider()
+
+    async def call_tool(self, tool_name: str, arguments: dict) -> Any:
+        async with streamablehttp_client(HIGGSFIELD_MCP_URL, auth=self._oauth) as (
+            read,
+            write,
+            _,
+        ):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return await session.call_tool(tool_name, arguments)
+
+    async def upload_local_file(self, path: str) -> str:
+        """
+        Upload a local file (e.g. a reference image) and return its
+        media_id, ready to use in generate_image's `medias[].value`.
+
+        Flow per the confirmed media_upload/media_confirm schemas:
+        1. media_upload -> presigned upload_url + media_id
+        2. PUT the raw bytes to upload_url ourselves
+        3. media_confirm -> finalizes the upload
+        """
+        file_path = Path(path)
+        content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+
+        upload_result = await self.call_tool(
+            "media_upload",
+            {"filename": file_path.name, "content_type": content_type},
+        )
+        data = _extract_result_data(upload_result)
+
+        upload_url = data.get("upload_url") or data.get("uploadUrl")
+        media_id = data.get("media_id") or data.get("mediaId") or data.get("id")
+
+        if not upload_url or not media_id:
+            raise RuntimeError(
+                f"Unexpected media_upload response shape, please inspect: {data}"
+            )
+
+        async with httpx.AsyncClient() as client:
+            put_response = await client.put(
+                upload_url,
+                content=file_path.read_bytes(),
+                headers={"Content-Type": content_type},
+            )
+            put_response.raise_for_status()
+
+        await self.call_tool("media_confirm", {"type": "image", "media_id": media_id})
+
+        return media_id
+
+    async def import_url(self, url: str) -> str:
+        """Import a public image URL and return its media_id."""
+        result = await self.call_tool("media_import_url", {"url": url, "type": "image"})
+        data = _extract_result_data(result)
+
+        media_id = data.get("media_id") or data.get("mediaId") or data.get("id")
+        if not media_id:
+            raise RuntimeError(
+                f"Unexpected media_import_url response shape, please inspect: {data}"
+            )
+
+        return media_id
+
+    async def generate_image(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        aspect_ratio: str | None = None,
+        count: int = 1,
+        medias: list[dict] | None = None,
+        get_cost: bool = False,
+        **extra_params: Any,
+    ) -> dict:
+        """
+        Calls generate_image per the confirmed schema:
+            { "params": { "model", "prompt", "aspect_ratio", "count",
+                          "medias": [{"value": media_id_or_job_id, "role": ...}],
+                          "get_cost", ...model-specific params like
+                          resolution/quality via **extra_params } }
+        """
+        params: dict[str, Any] = {"model": model, "prompt": prompt, "count": count}
+
+        if aspect_ratio:
+            params["aspect_ratio"] = aspect_ratio
+        if medias:
+            params["medias"] = medias
+        if get_cost:
+            params["get_cost"] = True
+        params.update(extra_params)
+
+        result = await self.call_tool("generate_image", {"params": params})
+        return _extract_result_data(result)
+
+    async def get_model_info(self, model_id: str) -> dict:
+        """
+        Look up a single model's constraints (aspect ratios, params,
+        and — importantly — valid medias[].role values) via
+        models_explore(action='get', model_id=...).
+        """
+        result = await self.call_tool(
+            "models_explore", {"action": "get", "model_id": model_id}
+        )
+        return _extract_result_data(result)
+
+    async def list_tools(self) -> list[str]:
+        tools = await self.list_tool_objects()
+        return [t.name for t in tools]
+
+    async def list_tool_objects(self) -> list[Any]:
+        async with streamablehttp_client(HIGGSFIELD_MCP_URL, auth=self._oauth) as (
+            read,
+            write,
+            _,
+        ):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.list_tools()
+                return result.tools
+
+
+higgsfield_mcp = HiggsfieldMCP()
+
+
+# Tools whose exact argument shape we need before wiring up generation +
+# reference-image handling. Add/remove names here as needed.
+TOOLS_OF_INTEREST = [
+    "generate_image",
+    "models_explore",
+    "media_upload",
+    "media_import_url",
+    "media_confirm",
+    "job_status",
+    "job_display",
+    "reveal_generation",
+    "generate_video",
+    "shorts_studio_list_presets",
+    "shorts_studio_create",
+    "shorts_studio_create_preset",
+    "shorts_studio_status",
+    "dubbing",
+    "list_voices",
+    "create_voice",
+]
+
+
+if __name__ == "__main__":
+    # One-off check: run `python -m utils.higgsfield_mcp_client`
+    # Triggers the browser login (first time only, cached after that) and
+    # prints the full input schema for the tools we actually care about,
+    # so we can confirm exact argument names before wiring anything up.
+    async def _debug():
+        tools = await higgsfield_mcp.list_tool_objects()
+        by_name = {t.name: t for t in tools}
+
+        print(f"\n{len(tools)} tools available in total.\n")
+
+        for name in TOOLS_OF_INTEREST:
+            tool = by_name.get(name)
+            print("=" * 70)
+            print(name)
+            print("=" * 70)
+            if tool is None:
+                print("  (not found on this server)\n")
+                continue
+            description = getattr(tool, "description", None)
+            if description:
+                print(f"  {description}\n")
+            print("  inputSchema:")
+            print(json.dumps(tool.inputSchema, indent=4))
+            print()
+
+        # Look up the medias[].role values valid for our default model,
+        # since generate_image needs an exact role string per model.
+        from config import DEFAULT_IMAGE_MODEL
+
+        for attempt_args in (
+            {"action": "get", "model_id": DEFAULT_IMAGE_MODEL},
+            {"action": "list", "type": "image"},
+        ):
+            label = f"models_explore({attempt_args!r})"
+            print("=" * 70)
+            print(label)
+            print("=" * 70)
+            try:
+                catalog = await higgsfield_mcp.call_tool("models_explore", attempt_args)
+                data = _extract_result_data(catalog)
+                print(json.dumps(data, indent=4)[:6000])
+                print()
+                if "raw_text" not in data:
+                    break  # got real structured data, no need for the fallback call
+            except Exception as e:
+                print(f"  Error: {e}\n")
+
+    asyncio.run(_debug())
+
+================================================================================
+utils/image_generation.py
+================================================================================
+
+#utils/image_generation.py
+
+import asyncio
+from pprint import pprint
+
+from utils.higgsfield_mcp_client import _extract_result_data, higgsfield_mcp
+
+from config import (
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_IMAGE_QUALITY,
+    DEFAULT_IMAGE_RESOLUTION,
+    REFERENCE_MEDIA_ROLE,
+)
+
+# Confirmed via models_explore(action="get", model_id="gpt_image_2").
+# If DEFAULT_IMAGE_MODEL ever changes, re-run that lookup — this list is
+# model-specific and generate_image will reject anything not on it.
+SUPPORTED_ASPECT_RATIOS = {"1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3"}
+
+# Statuses that mean the job is done, one way or another. If the real
+# server uses different wording, the printed poll output below will show
+# it — add it here.
+TERMINAL_STATUSES = {"completed", "failed", "ip_detected", "error", "cancelled"}
+
+# Safety net: max number of polls and the delay used if the server
+# doesn't tell us how long to wait (poll_after_seconds).
+MAX_POLL_ROUNDS = 15
+DEFAULT_POLL_DELAY_SECONDS = 4
+
+
+def get_aspect_ratio(content_type: str) -> str:
+    """
+    Returns the appropriate aspect ratio based on the Instagram content
+    type, constrained to what gpt_image_2 actually supports (no 4:5).
+    """
+
+    content_type = content_type.lower()
+
+    if "story" in content_type:
+        return "9:16"
+
+    if "reel" in content_type:
+        return "9:16"
+
+    # gpt_image_2 has no 4:5 — 3:4 is the closest supported portrait
+    # ratio for both regular posts and carousels.
+    return "3:4"
+
+
+def extract_job_id(generation_result_item) -> str | None:
+    """
+    Given ONE item from generate_image()'s/generate_video()'s result
+    list (a dict like {"jobId": ..., "generation": {...}, ...}), pull out
+    its job id as a plain string.
+
+    This exists because nodes/brain.py's edit-request flow needs to pass
+    a previously generated image back in as a reference (via the
+    "job:<uuid>" convention _resolve_reference_media understands) — and
+    the result list holds full result dicts, not bare id strings. Passing
+    those dicts straight through as if they were reference-image strings
+    was a real bug (item.startswith(...) on a dict would crash).
+    """
+    if not isinstance(generation_result_item, dict):
+        return None
+
+    job_id = generation_result_item.get("jobId")
+    if job_id:
+        return job_id
+
+    generation = generation_result_item.get("generation")
+    if isinstance(generation, dict):
+        return generation.get("id")
+
+    return None
+
+
+async def _resolve_reference_media(item: str) -> str:
+    """
+    Turn one reference-image entry into a media_id/job_id usable in
+    generate_image's `medias[].value`.
+
+    Accepts:
+      - "job:<uuid>"     -> a previous generation's job_id, used as-is
+                            (this is the "edit the image I just made"
+                            case — no upload needed at all)
+      - "http(s)://..."  -> media_import_url
+      - local file path  -> media_upload -> PUT bytes -> media_confirm
+    """
+    if item.startswith("job:"):
+        return item.removeprefix("job:")
+
+    if item.startswith("http://") or item.startswith("https://"):
+        return await higgsfield_mcp.import_url(item)
+
+    return await higgsfield_mcp.upload_local_file(item)
+
+
+def _find_job_ids(data) -> list[str]:
+    """
+    generate_image's response shape isn't documented in the input
+    schema (only inputSchema is exposed via list_tools), so this walks
+    the response looking for anything that looks like a job id, under
+    any of the common key names. The raw response is printed either way
+    so you can see exactly what came back and adjust if needed.
+    """
+    found = []
+    keys_of_interest = {"jobId", "job_id", "id"}
+
+    def _walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in keys_of_interest and isinstance(value, str):
+                    found.append(value)
+                else:
+                    _walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(data)
+    return found
+
+
+async def _poll_job(
+    job_id: str,
+    max_rounds: int = MAX_POLL_ROUNDS,
+    default_delay: int = DEFAULT_POLL_DELAY_SECONDS,
+) -> dict:
+    """
+    Polls job_status until the job reaches a terminal status (or we give
+    up after max_rounds). The real response nests everything under
+    data["generation"]["status"] (confirmed from a live run) rather than
+    a top-level "status" key, so we check both to be safe.
+
+    max_rounds/default_delay are parameterized so video generation (which
+    takes much longer — ~60-180s per the docs) can reuse this with a
+    longer budget instead of duplicating the polling logic.
+    """
+    for round_num in range(1, max_rounds + 1):
+        status_result = await higgsfield_mcp.call_tool(
+            "job_status", {"jobId": job_id, "sync": True}
+        )
+        data = _extract_result_data(status_result)
+        generation = data.get("generation") if isinstance(data.get("generation"), dict) else data
+        status = str(generation.get("status", "")).lower()
+
+        print(f"  poll {round_num}/{max_rounds} — status={status or '(none)'}")
+
+        if status in TERMINAL_STATUSES:
+            return data
+
+        if not status and "raw_text" in data:
+            # Got something back that isn't the normalized shape at all
+            # (likely an error) — no point keep polling that.
+            return data
+
+        delay = data.get("poll_after_seconds") or default_delay
+        await asyncio.sleep(delay)
+
+    return {"jobId": job_id, "status": "timed_out_after_polling"}
+
+
+def _find_urls(data) -> list[str]:
+    """
+    Once a job is completed, its result should contain the image URL
+    somewhere — but again, no documented output schema, so this scans
+    for any string value that looks like an http(s) URL.
+    """
+    found = []
+
+    def _walk(node):
+        if isinstance(node, dict):
+            for value in node.values():
+                _walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+        elif isinstance(node, str) and node.startswith(("http://", "https://")):
+            found.append(node)
+
+    _walk(data)
+    return found
+
+
+async def _generate_image_async(
+    prompt: str,
+    content_type: str,
+    reference_images: list[str] | None = None,
+):
+    """
+    Generate image(s) via the Higgsfield MCP server:
+      1. resolve any reference images to media_ids / job_ids
+      2. call generate_image
+      3. poll job_status until the job(s) finish
+      4. return the final result(s)
+    """
+
+    if reference_images is None:
+        reference_images = []
+
+    aspect_ratio = get_aspect_ratio(content_type)
+    if aspect_ratio not in SUPPORTED_ASPECT_RATIOS:
+        raise ValueError(
+            f"Aspect ratio {aspect_ratio!r} isn't supported by "
+            f"{DEFAULT_IMAGE_MODEL!r}. Supported: {sorted(SUPPORTED_ASPECT_RATIOS)}"
+        )
+
+    print("\n==============================")
+    print("IMAGE GENERATION (Higgsfield MCP)")
+    print("==============================")
+    print(f"Model            : {DEFAULT_IMAGE_MODEL}")
+    print(f"Aspect Ratio     : {aspect_ratio}")
+    print(f"Resolution       : {DEFAULT_IMAGE_RESOLUTION}")
+    print(f"Quality          : {DEFAULT_IMAGE_QUALITY}")
+    print(f"Reference Images : {len(reference_images)}")
+    print("==============================\n")
+
+    medias = []
+    for item in reference_images:
+        print(f"Resolving reference: {item}")
+        media_value = await _resolve_reference_media(item)
+        medias.append({"value": media_value, "role": REFERENCE_MEDIA_ROLE})
+        print(f"   -> {media_value}")
+
+    params = {
+        "model": DEFAULT_IMAGE_MODEL,
+        "prompt": prompt,
+        "aspect_ratio": aspect_ratio,
+        "resolution": DEFAULT_IMAGE_RESOLUTION,
+        "quality": DEFAULT_IMAGE_QUALITY,
+    }
+
+    if medias:
+        params["medias"] = medias
+
+    print("\nGeneration Params")
+    pprint(params)
+    print()
+
+    try:
+        submit_data = await higgsfield_mcp.generate_image(
+            model=params["model"],
+            prompt=params["prompt"],
+            aspect_ratio=params["aspect_ratio"],
+            medias=medias or None,
+            resolution=DEFAULT_IMAGE_RESOLUTION,
+            quality=DEFAULT_IMAGE_QUALITY,
+        )
+
+        print("Raw submit response")
+        pprint(submit_data)
+        print()
+
+        job_ids = _find_job_ids(submit_data)
+
+        if not job_ids:
+            print(
+                "Couldn't find a job id in the response above — "
+                "returning the raw submit response as-is. Inspect the "
+                "printed shape above and adjust _find_job_ids() if needed."
+            )
+            return submit_data
+
+        results = []
+        for job_id in job_ids:
+            print(f"\nPolling job {job_id}...")
+            final = await _poll_job(job_id)
+            image_urls = _find_urls(final)
+            if image_urls:
+                final["_image_urls"] = image_urls
+            results.append(final)
+
+        print("\nGeneration Finished\n")
+        print("Final Result(s)")
+        pprint(results)
+        print()
+
+        return results
+
+    except Exception as e:
+        print("\nImage generation failed.\n")
+        print(e)
+        raise
+
+
+def generate_image(
+    prompt: str,
+    content_type: str,
+    reference_images: list[str] | None = None,
+):
+    """
+    Sync wrapper around the async MCP call, so existing LangGraph nodes
+    (which call this synchronously) don't need to change.
+    """
+
+    return asyncio.run(
+        _generate_image_async(prompt, content_type, reference_images)
+    )
+
+================================================================================
+utils/video_generation.py
+================================================================================
+
+#utils/video_generation.py
+
+"""
+Video/reel generation via the Higgsfield MCP server, mirroring
+utils/image_generation.py's pattern (submit -> poll -> resolve URL).
+
+IMPORTANT — before relying on this in production:
+Sora 2 is confirmed NOT available in Higgsfield's MCP model catalog
+(models_explore(action="search", query="sora", type="video") returned
+zero results in testing). DEFAULT_VIDEO_MODEL in config.py is a
+provisional pick (kling3_0_turbo) based on generate_video's own tool
+description, not yet confirmed against that model's actual schema.
+Run `python -m utils.higgsfield_mcp_client` and check the
+models_explore(action="get", model_id=...) output for kling3_0_turbo,
+kling3_0, seedance_2_0, and marketing_studio_video (and search for
+"veo") before treating duration/role defaults here as final.
+"""
+
+import asyncio
+from pprint import pprint
+
+from utils.higgsfield_mcp_client import _extract_result_data, higgsfield_mcp
+from utils.image_generation import (
+    _resolve_reference_media,
+    _find_job_ids,
+    _find_urls,
+    _poll_job,
+)
+
+from config import (
+    MAX_VIDEO_REFERENCE_IMAGES,
+)
+
+# Video jobs take much longer than images (docs: image ~10-20s, video
+# ~60-180s), so poll with a longer budget than the image module uses.
+MAX_VIDEO_POLL_ROUNDS = 40
+DEFAULT_VIDEO_POLL_DELAY_SECONDS = 6
+
+
+async def _generate_video_async(
+    prompt: str,
+    reference_image: str | None = None,
+    duration_seconds: int | None = None,
+):
+    """
+    Generate a reel/video via the Higgsfield MCP server:
+      1. resolve the single reference image (if any) to a media_id/job_id
+      2. call generate_video
+      3. poll job_status until the job finishes
+      4. return the final result
+    """
+
+    if duration_seconds is None:
+        duration_seconds = 8  # Default duration if not specified
+
+    print("\n==============================")
+    print("VIDEO GENERATION (Higgsfield MCP)")
+    print("==============================")
+    print(f"Duration         : {duration_seconds}s")
+    print(f"Reference Image  : {'yes' if reference_image else 'none'}")
+    print("==============================\n")
+
+    medias = []
+    if reference_image:
+        print(f"Resolving reference: {reference_image}")
+        media_value = await _resolve_reference_media(reference_image)
+        medias.append({"value": media_value, "role": "image"})
+        print(f"   -> {media_value}")
+
+    params = {
+        "prompt": prompt,
+        "duration": duration_seconds,
+    }
+
+    if medias:
+        params["medias"] = medias
+
+    print("\nGeneration Params")
+    pprint(params)
+    print()
+
+    try:
+        submit_result = await higgsfield_mcp.call_tool(
+            "generate_video", {"params": params}
+        )
+        submit_data = _extract_result_data(submit_result)
+
+        print("Raw submit response")
+        pprint(submit_data)
+        print()
+
+        job_ids = _find_job_ids(submit_data)
+
+        if not job_ids:
+            print(
+                "Couldn't find a job id in the response above — "
+                "returning the raw submit response as-is. Inspect the "
+                "printed shape above."
+            )
+            return submit_data
+
+        results = []
+        for job_id in job_ids:
+            print(f"\nPolling video job {job_id}...")
+            final = await _poll_job(
+                job_id,
+                max_rounds=MAX_VIDEO_POLL_ROUNDS,
+                default_delay=DEFAULT_VIDEO_POLL_DELAY_SECONDS,
+            )
+            video_urls = _find_urls(final)
+            if video_urls:
+                final["_video_urls"] = video_urls
+            results.append(final)
+
+        print("\nVideo Generation Finished\n")
+        print("Final Result(s)")
+        pprint(results)
+        print()
+
+        return results
+
+    except Exception as e:
+        print("\nVideo generation failed.\n")
+        print(e)
+        raise
+
+
+def generate_video(
+    prompt: str,
+    reference_images: list[str] | None = None,
+    duration_seconds: int | None = None,
+):
+    """
+    Sync wrapper around the async MCP call, so the LangGraph node can
+    call this the same way it calls generate_image().
+
+    reference_images is accepted as a list (matching the image module's
+    convention) but capped to MAX_VIDEO_REFERENCE_IMAGES (1) — these
+    image-to-video models only take a single reference image. Anything
+    beyond the first is dropped, with a printed warning.
+    """
+
+    reference_images = reference_images or []
+
+    if len(reference_images) > MAX_VIDEO_REFERENCE_IMAGES:
+        print(
+            f"Note: video generation only supports "
+            f"{MAX_VIDEO_REFERENCE_IMAGES} reference image(s); "
+            f"ignoring {len(reference_images) - MAX_VIDEO_REFERENCE_IMAGES} extra."
+        )
+
+    reference_image = reference_images[0] if reference_images else None
+
+    return asyncio.run(
+        _generate_video_async(prompt, reference_image, duration_seconds)
+    )
+
+================================================================================
+utils/llm.py
+================================================================================
+
+import os
+from dotenv import load_dotenv
+from langchain_google_genai import ChatGoogleGenerativeAI
+from models import UserIntent, ReviewIntent
+
+load_dotenv()
+
+llm = ChatGoogleGenerativeAI(
+    model="gemini-3.1-flash-lite",
+    temperature=0.7
+)
+
+
+def invoke_llm(messages):
+    """
+    Send the entire conversation to Gemini.
+    """
+
+    response = llm.invoke(messages)
+
+    return response
+
+
+
+def extract_user_intent(messages):
+
+    structured_llm = llm.with_structured_output(UserIntent)
+
+    response = structured_llm.invoke(messages)
+
+    return response
+
+def extract_review_intent(messages):
+
+    structured_llm = llm.with_structured_output(ReviewIntent)
+
+    response = structured_llm.invoke(messages)
+
+    return response
+
+================================================================================
+utils/workflow.py
+================================================================================
+
+FIELD_REGISTRY = {
+    "campaign": {
+        "instruction": "Ask the user what campaign, feature, or idea they want to promote."
+    },
+    "content_type": {
+        "instruction": "Ask whether they want a post, reel, story, or carousel."
+    },
+    "language_style": {
+        "instruction": "Ask what writing style they want. For example, Ootsav's usual Hinglish, plain English, professional, casual, etc."
+    },
+    "design_preference": {
+        "instruction": "Ask about any design preferences like colors, illustrations, realism, typography, layout, mood, or reference style."
+    }
+}
+
+REQUIRED_FIELDS = list(FIELD_REGISTRY.keys())
+
+# Extra questions asked ONLY when the user wants a reel, since a good
+# reel ad needs a hook, a voiceover decision, and a target length that a
+# static post doesn't.
+REEL_FIELD_REGISTRY = {
+    "reel_hook": {
+        "instruction": (
+            "Ask what should happen in the first 1-2 seconds of the reel to "
+            "grab a scrolling viewer's attention — a bold visual, a surprising "
+            "action, a question, or anything they have in mind as the opening hook."
+        )
+    },
+    "voiceover_preference": {
+        "instruction": (
+            "Ask if they want a voiceover in the reel, and if so, in what "
+            "language or style — for example English, Hindi, a Hinglish mix, "
+            "or no voiceover / text only."
+        )
+    },
+    "video_length_seconds": {
+        "instruction": (
+            "Ask how long they want the reel to be — 8 seconds for something "
+            "quick and punchy, or 15 seconds for a bit more story."
+        )
+    },
+}
+
+REEL_REQUIRED_FIELDS = list(REEL_FIELD_REGISTRY.keys())
+
+# Combined lookup used when building the instruction text for whichever
+# field is currently missing, regardless of which registry it came from.
+COMBINED_FIELD_REGISTRY = {**FIELD_REGISTRY, **REEL_FIELD_REGISTRY}
+
+
+def _is_reel(user_intent: dict) -> bool:
+    content_type = (user_intent.get("content_type") or "").lower()
+    return "reel" in content_type
+
+
+def get_required_fields(user_intent: dict) -> list[str]:
+    """
+    Base fields are always required. Reel-specific fields are only
+    required once content_type is known to be a reel — before that,
+    we don't yet know to ask for them.
+    """
+
+    fields = list(REQUIRED_FIELDS)
+
+    if _is_reel(user_intent):
+        fields += REEL_REQUIRED_FIELDS
+
+    return fields
+
+
+def get_missing_fields(user_intent: dict) -> list[str]:
+    """
+    Return all required fields that are still missing.
+    """
+
+    missing = []
+
+    for field in get_required_fields(user_intent):
+
+        if not user_intent.get(field):
+            missing.append(field)
+
+    return missing
+
+def get_next_missing_field(user_intent: dict) -> dict | None:
+    """
+    Return information about the next field that needs to be collected.
+    """
+
+    missing = get_missing_fields(user_intent)
+
+    if not missing:
+        return None
+
+    field = missing[0]
+
+    return {
+        "field": field,
+        "instruction": COMBINED_FIELD_REGISTRY[field]["instruction"]
+    }
+
+def is_ready_to_generate(user_intent: dict) -> bool:
+    """
+    Check whether we have collected all required information.
+    """
+
+    return len(get_missing_fields(user_intent)) == 0
+
+def get_workflow_instruction(state, user_intent):
+
+    stage = state["conversation_stage"]
+
+    # Stage 1
+    if stage == "collecting_required_fields":
+
+        missing = get_missing_fields(user_intent)
+
+        if missing:
+
+            field = missing[0]
+
+            return {
+                "stage": stage,
+                "field": field,
+                "instruction": COMBINED_FIELD_REGISTRY[field]["instruction"]
+            }
+
+        return {
+            "stage": "collecting_additional_context"
+        }
+
+    # Stage 2
+    elif stage == "collecting_additional_context":
+
+        return {
+            "stage": stage
+        }
+
+    # Stage 3
+    elif stage == "ready_to_generate":
+
+        return {
+            "stage": stage
+        }
+
+================================================================================
+utils/graph_runner.py
+================================================================================
+
+from graphs.creative_graph import creative_graph
+
+
+def run_creative_workflow(
+    user_intent: dict,
+    reference_images: list[str] | None = None,
+    edit_request: str | None = None,
+    final_prompt: str = "",
+):
+    if reference_images is None:
+        reference_images = []
+    initial_state = {
+        "user_intent": user_intent,
+        "final_prompt": final_prompt,
+        "generated_images": [],
+        "generated_videos": [],
+        "reference_images": reference_images,
+        "edit_request": edit_request,
+    }
+
+    return creative_graph.invoke(initial_state)
+
+================================================================================
+nodes/brain.py
+================================================================================
+
+from langchain_core.messages import AIMessage, SystemMessage
+
+from prompts import (
+    BRAIN_SYSTEM_PROMPT,
+    INTENT_EXTRACTION_PROMPT,
+    REVIEW_INTENT_PROMPT,
+)
+
+
+import state
+from utils.llm import (
+    invoke_llm,
+    extract_user_intent,
+    extract_review_intent,
+)
+
+from utils.workflow import (
+    get_missing_fields,
+    is_ready_to_generate,
+    get_workflow_instruction
+)
+from utils.graph_runner import run_creative_workflow
+from utils.image_generation import extract_job_id
+
+from config import MAX_IMAGE_REFERENCE_IMAGES, MAX_VIDEO_REFERENCE_IMAGES
+
+# -------------------------------------------------------
+# Intent Extraction
+# -------------------------------------------------------
+
+def extract_intent(messages):
+    """
+    Extract structured user intent from the conversation.
+    """
+
+    response = extract_user_intent(
+        [SystemMessage(content=INTENT_EXTRACTION_PROMPT)] + messages
+    )
+
+    return response.model_dump()
+
+
+def classify_review(messages):
+    """
+    Classify what the user wants to do after
+    an image has been generated.
+    """
+
+    response = extract_review_intent(
+        [
+            SystemMessage(content=REVIEW_INTENT_PROMPT),
+            messages[-1],
+        ]
+    )
+
+    return response
+
+
+def update_conversation_stage(current_stage: str, intent: dict) -> str:
+    """
+    Determine the next conversation stage based on the
+    current stage and the extracted user intent.
+    """
+
+    if current_stage == "collecting_required_fields":
+
+        if len(get_missing_fields(intent)) == 0:
+            return "collecting_additional_context"
+
+        return current_stage
+
+    if current_stage == "collecting_additional_context":
+
+        if intent.get("additional_context") is not None:
+            return "ready_to_generate"
+
+        return current_stage
+
+    return current_stage
+
+
+
+# -------------------------------------------------------
+# Brain Response Generation
+# -------------------------------------------------------
+
+def build_system_messages(workflow_instruction):
+    """
+    Build the system messages that guide the Brain.
+    """
+
+    system_messages = [BRAIN_SYSTEM_PROMPT]
+
+    stage = workflow_instruction["stage"]
+
+    if stage == "collecting_required_fields":
+
+      system_messages.append(
+          SystemMessage(
+              content=f"""
+                The only missing information is:
+
+                {workflow_instruction["field"]}
+
+                Instruction:
+
+                {workflow_instruction["instruction"]}
+
+                Ask exactly ONE natural follow-up question.
+
+                Do not ask about anything else.
+                """
+          )
+      )
+    elif stage == "collecting_additional_context":
+
+      system_messages.append(
+          SystemMessage(
+              content="""
+              All required information has been collected.
+
+              Ask ONE final question.
+
+              Ask if the user has any additional ideas,
+              references,
+              creative inspirations,
+              or anything else they would like the Creative Director to know.
+
+              If they say "No", accept it and do not ask anything further.
+              """
+          )
+      )
+
+    elif stage == "ready_to_generate":
+
+      system_messages.append(
+          SystemMessage(
+              content="""
+              All information has been collected.
+
+              Do NOT ask any more questions.
+
+              Tell the user you're starting the creative generation process.
+
+              Do NOT generate prompts or content yourself.
+              """
+          )
+      )
+    return system_messages
+
+
+def think(messages, workflow_instruction):
+    """
+    Generate the Brain's conversational reply.
+    """
+
+    response = invoke_llm(
+        build_system_messages(workflow_instruction) + messages
+    )
+
+    return AIMessage(content=response.text)
+
+
+
+def handle_collection(
+    messages,
+    intent,
+    stage,
+    workflow_instruction,
+):
+    """
+    Handle the normal conversational data collection flow.
+    """
+
+    reply = think(
+        messages,
+        workflow_instruction,
+    )
+
+    return {
+        "messages": [reply],
+        "user_intent": intent,
+        "conversation_stage": stage,
+    }
+
+
+def _is_reel(intent: dict) -> bool:
+    content_type = (intent.get("content_type") or "").lower()
+    return "reel" in content_type
+
+
+def handle_generation(intent, reference_images=None):
+    """
+    Run the Creative Graph and prepare the state
+    for image/video review.
+    """
+
+    reference_images = reference_images or []
+
+    cap = MAX_VIDEO_REFERENCE_IMAGES if _is_reel(intent) else MAX_IMAGE_REFERENCE_IMAGES
+    if len(reference_images) > cap:
+        print(f"Note: trimming reference images to the supported limit of {cap}.")
+        reference_images = reference_images[:cap]
+
+    creative_result = run_creative_workflow(
+        user_intent=intent,
+        reference_images=reference_images,
+    )
+
+    if creative_result.get("generation_error"):
+
+        reply = AIMessage(
+            content=(
+                "Sorry, I couldn't generate that this time.\n\n"
+                "Please try again in a moment."
+            )
+        )
+
+        return {
+            **state,
+            "messages": [reply],
+        }
+
+    print("\nCreative Workflow Result\n")
+    print(creative_result)
+
+    reply = AIMessage(
+        content=(
+            "Your creative has been generated successfully!\n\n"
+            "Take a look at it and let me know if you'd like to make any changes."
+        )
+    )
+
+    return {
+        "messages": [reply],
+        "user_intent": intent,
+        "conversation_stage": "reviewing_image",
+
+        "generated_images": creative_result.get("generated_images", []),
+        "generated_videos": creative_result.get("generated_videos", []),
+        "final_prompt": creative_result["final_prompt"],
+
+        # The initial-collection reference images have now been used —
+        # clear them so a stale upload doesn't silently resurface on a
+        # later edit. Any NEW image the user attaches during review will
+        # populate this fresh (for images: combined with the generated
+        # image as the base reference; for reels: used as-is).
+        "reference_images": [],
+    }
+
+
+def handle_review(state):
+    """
+    Handle the image/video review stage.
+    """
+
+    review = classify_review(state["messages"])
+
+    print("\nReview Intent\n")
+    print(review)
+
+    if review.action == "accept":
+
+        reply = AIMessage(
+            content=(
+                "Awesome! 🎉\n\n"
+                "I'm glad you liked it.\n"
+                "You can now download it.\n\n"
+                "Whenever you're ready, we can also start a brand new creative."
+            )
+        )
+
+        return {
+            **state,
+            "messages": [reply],
+        }
+
+    if review.action == "restart":
+
+        reply = AIMessage(
+            content=(
+                "Sounds good! Let's start fresh.\n\n"
+                "What would you like to create today?"
+            )
+        )
+
+        return {
+            "messages": [reply],
+            "user_intent": {},
+            "conversation_stage": "collecting_required_fields",
+            "final_prompt": "",
+            "generated_images": [],
+            "generated_videos": [],
+            "reference_images": [],
+        }
+
+    if review.action == "edit":
+
+        user_intent = state["user_intent"]
+        is_reel = _is_reel(user_intent)
+
+        if is_reel:
+            # Reels: chaining a prior *video* job id back in as an
+            # "image" role reference doesn't make sense for these
+            # models. Instead, just re-use the same original reference
+            # image (if the user provided one), or let a newly uploaded
+            # one (attached during this review turn) take its place.
+            reference_images = state.get("reference_images", [])[:MAX_VIDEO_REFERENCE_IMAGES]
+
+        else:
+            # Images: use the most recently generated image as the base
+            # reference for the edit (this is the actual fix — the
+            # previous version passed the whole result dict here, which
+            # would have crashed the moment someone tried to edit).
+            reference_images = []
+
+            for generated in state.get("generated_images", []):
+                job_id = extract_job_id(generated)
+                if job_id:
+                    reference_images.append(f"job:{job_id}")
+                    break  # only need the latest one as the base reference
+
+            # Allow the user to ALSO attach a new image at edit time,
+            # up to the overall cap.
+            new_uploads = state.get("reference_images", [])
+            remaining_slots = max(MAX_IMAGE_REFERENCE_IMAGES - len(reference_images), 0)
+            reference_images += new_uploads[:remaining_slots]
+
+        creative_result = run_creative_workflow(
+            user_intent=user_intent,
+            reference_images=reference_images,
+            edit_request=review.edit_request,
+            final_prompt=state["final_prompt"],
+        )
+
+        if creative_result.get("generation_error"):
+
+            reply = AIMessage(
+                content=(
+                    "Sorry, I couldn't update that this time.\n\n"
+                    "Please try again in a moment."
+                )
+            )
+
+            return {
+                **state,
+                "messages": [reply],
+            }
+
+        reply = AIMessage(
+            content=(
+                "I've updated it based on your feedback.\n\n"
+                "Take a look and let me know if you'd like to make any more changes."
+            )
+        )
+
+        return {
+            "messages": [reply],
+            "generated_images": creative_result.get("generated_images", state.get("generated_images", [])),
+            "generated_videos": creative_result.get("generated_videos", state.get("generated_videos", [])),
+            "final_prompt": creative_result["final_prompt"],
+            # Consumed — clear so a stale upload doesn't linger into the
+            # next edit round.
+            "reference_images": [],
+        }
+
+
+# -------------------------------------------------------
+# Main Brain Node
+# -------------------------------------------------------
+
+def brain(state):
+
+    messages = state["messages"]
+
+    intent = extract_intent(messages)
+
+    stage = update_conversation_stage(
+        state["conversation_stage"],
+        intent,
+    )
+
+    workflow_instruction = get_workflow_instruction(
+        {
+            **state,
+            "conversation_stage": stage,
+        },
+        intent,
+    )
+
+    if stage == "ready_to_generate":
+        return handle_generation(intent, state.get("reference_images", []))
+
+    if stage == "reviewing_image":
+        return handle_review(state)
+
+    return handle_collection(
+        messages,
+        intent,
+        stage,
+        workflow_instruction,
+    )
+
+================================================================================
+nodes/creative_director.py
+================================================================================
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from creative_director_prompts import CREATIVE_DIRECTOR_SYSTEM_PROMPT
+from video_creative_director_prompts import VIDEO_CREATIVE_DIRECTOR_SYSTEM_PROMPT
+from utils.llm import invoke_llm
+
+
+def _is_reel(user_intent: dict) -> bool:
+    content_type = (user_intent.get("content_type") or "").lower()
+    return "reel" in content_type
+
+
+def build_user_context(user_intent: dict) -> str:
+    """
+    Convert the structured user intent into a readable creative brief
+    for a static image (post/story/carousel).
+    """
+
+    additional_context = user_intent.get("additional_context") or []
+
+    if additional_context:
+        additional_context = "\n".join(
+            f"- {item}" for item in additional_context
+        )
+    else:
+        additional_context = "None"
+
+    return f"""
+Campaign:
+{user_intent.get("campaign")}
+
+Content Type:
+{user_intent.get("content_type")}
+
+Language Style:
+{user_intent.get("language_style")}
+
+Design Preference:
+{user_intent.get("design_preference")}
+
+Additional Context:
+{additional_context}
+"""
+
+
+def build_video_user_context(user_intent: dict) -> str:
+    """
+    Convert the structured user intent into a readable creative brief
+    for an Instagram Reel, including the reel-specific fields.
+    """
+
+    additional_context = user_intent.get("additional_context") or []
+
+    if additional_context:
+        additional_context = "\n".join(
+            f"- {item}" for item in additional_context
+        )
+    else:
+        additional_context = "None"
+
+    return f"""
+Campaign:
+{user_intent.get("campaign")}
+
+Content Type:
+Instagram Reel (short vertical video ad)
+
+Language Style:
+{user_intent.get("language_style")}
+
+Design Preference:
+{user_intent.get("design_preference")}
+
+Reel Hook (first 1-2 seconds):
+{user_intent.get("reel_hook") or "Not specified — use your best creative judgement for a strong hook."}
+
+Voiceover Preference:
+{user_intent.get("voiceover_preference") or "Not specified."}
+
+Target Duration:
+{user_intent.get("video_length_seconds") or 8} seconds
+
+Additional Context:
+{additional_context}
+"""
+
+
+def creative_director(state):
+
+    print("\n🎨 Creative Director running...\n")
+
+    user_intent = state["user_intent"]
+    is_reel = _is_reel(user_intent)
+
+    if is_reel:
+        creative_brief = build_video_user_context(user_intent)
+        system_prompt = VIDEO_CREATIVE_DIRECTOR_SYSTEM_PROMPT
+    else:
+        creative_brief = build_user_context(user_intent)
+        system_prompt = CREATIVE_DIRECTOR_SYSTEM_PROMPT
+
+    if state["edit_request"]:
+
+        creative_brief += f"""
+
+    This is a {"video" if is_reel else "image"} editing request.
+
+    Original Prompt:
+    {state["final_prompt"]}
+
+    Requested Changes:
+    {state["edit_request"]}
+
+    Keep everything else unchanged unless required by the requested modification.
+    """
+
+    response = invoke_llm(
+        [
+            SystemMessage(
+                content=system_prompt
+            ),
+            HumanMessage(content=creative_brief),
+        ]
+    )
+
+    return {
+        "final_prompt": response.text
+    }
+
+================================================================================
+nodes/image_generator.py
+================================================================================
+
+from utils.image_generation import generate_image
+from config import MAX_IMAGE_REFERENCE_IMAGES
+
+
+def image_generator(state):
+    try:
+        print("\n🖼 Image Generator running...\n")
+
+        reference_images = state.get("reference_images", [])
+        if len(reference_images) > MAX_IMAGE_REFERENCE_IMAGES:
+            print(f"Note: trimming reference images to {MAX_IMAGE_REFERENCE_IMAGES}.")
+            reference_images = reference_images[:MAX_IMAGE_REFERENCE_IMAGES]
+
+        result = generate_image(
+            prompt=state["final_prompt"],
+            content_type=state["user_intent"]["content_type"],
+            reference_images=reference_images,
+        )
+
+        return {
+            "generated_images": result
+        }
+    except Exception as e:
+        print(f"Error occurred while generating image: {e}")
+        return {
+            "generated_images": [],
+            "generation_error": str(e)
+        }
+
+================================================================================
+nodes/video_generator.py
+================================================================================
+
+from utils.video_generation import generate_video
+from config import MAX_VIDEO_REFERENCE_IMAGES
+
+
+def video_generator(state):
+    try:
+        print("\n🎬 Video Generator running...\n")
+
+        reference_images = state.get("reference_images", [])
+        if len(reference_images) > MAX_VIDEO_REFERENCE_IMAGES:
+            print(f"Note: trimming reference images to {MAX_VIDEO_REFERENCE_IMAGES} for video generation.")
+            reference_images = reference_images[:MAX_VIDEO_REFERENCE_IMAGES]
+
+        result = generate_video(
+            prompt=state["final_prompt"],
+            reference_images=reference_images,
+            duration_seconds=state["user_intent"].get("video_length_seconds"),
+        )
+
+        return {
+            "generated_videos": result
+        }
+    except Exception as e:
+        print(f"Error occurred while generating video: {e}")
+        return {
+            "generated_videos": [],
+            "generation_error": str(e)
+        }
+
+================================================================================
+nodes/publisher.py
+================================================================================
+
+# Empty placeholder for future publishing functionality
+
+================================================================================
+graphs/conversation_graph.py
+================================================================================
+
+from langgraph.graph import StateGraph, START, END
+
+from state import State
+from nodes.brain import brain
+
+
+builder = StateGraph(State)
+
+builder.add_node("brain", brain)
+
+builder.add_edge(START, "brain")
+builder.add_edge("brain", END)
+
+graph = builder.compile()
+
+================================================================================
+graphs/creative_graph.py
+================================================================================
+
+from langgraph.graph import StateGraph, START, END
+
+from nodes.creative_director import creative_director
+from nodes.image_generator import image_generator
+from nodes.video_generator import video_generator
+
+from state import CreativeState
+
+
+def route_by_content_type(state):
+    content_type = (state["user_intent"].get("content_type") or "").lower()
+
+    if "reel" in content_type:
+        return "video_generator"
+
+    return "image_generator"
+
+
+builder = StateGraph(CreativeState)
+
+builder.add_node("creative_director", creative_director)
+builder.add_node("image_generator", image_generator)
+builder.add_node("video_generator", video_generator)
+
+builder.add_edge(START, "creative_director")
+
+builder.add_conditional_edges(
+    "creative_director",
+    route_by_content_type,
+    {
+        "image_generator": "image_generator",
+        "video_generator": "video_generator",
+    },
+)
+
+builder.add_edge("image_generator", END)
+builder.add_edge("video_generator", END)
+
+creative_graph = builder.compile()
+
+================================================================================
+END OF PROJECT CODE DUMP
+================================================================================
+Generated: 2026-07-25
+Total Files: 19 Python modules
+All code is current and reflects latest changes.

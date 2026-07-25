@@ -18,6 +18,7 @@ class State(TypedDict):
     final_prompt: str
 
     generated_images: list[str]
+    generated_videos: list[str]
 
     reference_images: list[str]
 
@@ -28,6 +29,7 @@ class CreativeState(TypedDict):
     final_prompt: str
 
     generated_images: list[str]
+    generated_videos: list[str]
 
     reference_images: list[str]
 

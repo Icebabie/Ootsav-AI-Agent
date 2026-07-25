@@ -73,9 +73,17 @@ Extract:
 - design_preference (this includes every other detail about the design of the post/reel, e.g. the color scheme, the type of images, the type of fonts, etc.)
 - additional_context (any other information the user has provided that is relevant to the post/reel)
 
+Additionally, ONLY when content_type is a reel (Instagram Reels / short video ad), also extract:
+
+- reel_hook (what should happen or appear in the first 1-2 seconds to grab a scrolling viewer's attention — a bold visual, a surprising action, a question, etc.)
+- voiceover_preference (whether they want a voiceover at all, and if so in what language or style — e.g. English, Hindi, a Hinglish mix, or "no voiceover / text only")
+- video_length_seconds (how long they want the reel to be — commonly 8 or 15 seconds)
+
+Leave reel_hook, voiceover_preference, and video_length_seconds as null whenever content_type is not a reel, or whenever the user hasn't mentioned them yet.
+
 Rules for additional_context:
 
-Only include information that does not belong to the four fields above.
+Only include information that does not belong to the fields above.
 
 Examples:
 - reference styles
@@ -133,4 +141,3 @@ Never guess.
 
 Only classify what the user explicitly asks.
 """
-

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ootsav — Creative Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+  <div class="app">
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">✦</span>
+        <div class="brand-text">
+          <div class="brand-name">Ootsav</div>
+          <div class="brand-sub">Creative Studio</div>
+        </div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-label">Reference image<span id="refCapLabel"></span></div>
+        <div class="side-hint" id="refHint">Add up to 4 images while you're building a post. Once you say "reel", only one carries through.</div>
+
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" accept="image/*" multiple hidden />
+          <div class="dropzone-inner">
+            <span class="dropzone-icon">＋</span>
+            <span class="dropzone-text">Drop image or click to upload</span>
+          </div>
+        </div>
+
+        <div class="thumb-grid" id="thumbGrid"></div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-label">Stage</div>
+        <div class="stage-pill" id="stagePill">collecting brief</div>
+      </div>
+
+      <button class="ghost-button" id="restartBtn">Start a new creative</button>
+    </aside>
+
+    <!-- Main chat -->
+    <main class="main">
+      <header class="chat-header">
+        <div class="header-title">Marketing Assistant</div>
+        <div class="header-sub">Tell me what you'd like to promote — I'll ask a few questions, then hand it to the Creative Director.</div>
+      </header>
+
+      <div class="messages" id="messages"></div>
+
+      <form class="composer" id="composer">
+        <input
+          type="text"
+          id="textInput"
+          placeholder="Type your message..."
+          autocomplete="off"
+        />
+        <button type="submit" id="sendBtn">Send</button>
+      </form>
+    </main>
+
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

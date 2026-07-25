@@ -6,8 +6,6 @@ from prompts import (
     REVIEW_INTENT_PROMPT,
 )
 
-
-import state
 from utils.llm import (
     invoke_llm,
     extract_user_intent,
@@ -20,6 +18,9 @@ from utils.workflow import (
     get_workflow_instruction
 )
 from utils.graph_runner import run_creative_workflow
+from utils.image_generation import extract_job_id
+
+from config import MAX_IMAGE_REFERENCE_IMAGES, MAX_VIDEO_REFERENCE_IMAGES
 
 # -------------------------------------------------------
 # Intent Extraction
@@ -142,7 +143,7 @@ def build_system_messages(workflow_instruction):
               Do NOT generate prompts or content yourself.
               """
           )
-      )  
+      )
     return system_messages
 
 
@@ -181,28 +182,53 @@ def handle_collection(
     }
 
 
+def _is_reel(intent: dict) -> bool:
+    content_type = (intent.get("content_type") or "").lower()
+    return "reel" in content_type
 
-def handle_generation(intent):
+
+def handle_generation(intent, reference_images=None, on_prompt_ready=None):
     """
     Run the Creative Graph and prepare the state
-    for image review.
+    for image/video review.
+
+    on_prompt_ready, if given, is forwarded to run_creative_workflow and
+    fires with the Creative Director's prompt as soon as it's ready,
+    before generation itself finishes (see utils/graph_runner.py).
     """
+
+    reference_images = reference_images or []
+
+    cap = MAX_VIDEO_REFERENCE_IMAGES if _is_reel(intent) else MAX_IMAGE_REFERENCE_IMAGES
+    if len(reference_images) > cap:
+        print(f"Note: trimming reference images to the supported limit of {cap}.")
+        reference_images = reference_images[:cap]
 
     creative_result = run_creative_workflow(
         user_intent=intent,
+        reference_images=reference_images,
+        on_prompt_ready=on_prompt_ready,
     )
 
     if creative_result.get("generation_error"):
 
         reply = AIMessage(
             content=(
-                "Sorry, I couldn't generate the image this time.\n\n"
+                "Sorry, I couldn't generate that this time.\n\n"
                 "Please try again in a moment."
             )
         )
 
+        # NOTE: previously this spread a bare `**state` here, but this
+        # function never received the conversation `state` as a
+        # parameter — it only had `intent` and `reference_images`. That
+        # `state` name resolved to the *module* `state` (from a stray
+        # `import state` at the top of this file), and spreading a
+        # module with ** raises a TypeError. Since LangGraph only
+        # updates the keys a node actually returns (everything else in
+        # the conversation state is left untouched), the fix is simply
+        # to return just the key that changed.
         return {
-            **state,
             "messages": [reply],
         }
 
@@ -221,14 +247,22 @@ def handle_generation(intent):
         "user_intent": intent,
         "conversation_stage": "reviewing_image",
 
-        "generated_images": creative_result["generated_images"],
+        "generated_images": creative_result.get("generated_images", []),
+        "generated_videos": creative_result.get("generated_videos", []),
         "final_prompt": creative_result["final_prompt"],
+
+        # The initial-collection reference images have now been used —
+        # clear them so a stale upload doesn't silently resurface on a
+        # later edit. Any NEW image the user attaches during review will
+        # populate this fresh (for images: combined with the generated
+        # image as the base reference; for reels: used as-is).
+        "reference_images": [],
     }
 
 
-def handle_review(state):
+def handle_review(state, on_prompt_ready=None):
     """
-    Handle the image review stage.
+    Handle the image/video review stage.
     """
 
     review = classify_review(state["messages"])
@@ -242,7 +276,7 @@ def handle_review(state):
             content=(
                 "Awesome! 🎉\n\n"
                 "I'm glad you liked it.\n"
-                "You can now download the image.\n\n"
+                "You can now download it.\n\n"
                 "Whenever you're ready, we can also start a brand new creative."
             )
         )
@@ -267,30 +301,79 @@ def handle_review(state):
             "conversation_stage": "collecting_required_fields",
             "final_prompt": "",
             "generated_images": [],
+            "generated_videos": [],
             "reference_images": [],
         }
 
     if review.action == "edit":
 
+        user_intent = state["user_intent"]
+        is_reel = _is_reel(user_intent)
+
+        if is_reel:
+            # Reels: chaining a prior *video* job id back in as an
+            # "image" role reference doesn't make sense for these
+            # models. Instead, just re-use the same original reference
+            # image (if the user provided one), or let a newly uploaded
+            # one (attached during this review turn) take its place.
+            reference_images = state.get("reference_images", [])[:MAX_VIDEO_REFERENCE_IMAGES]
+
+        else:
+            # Images: use the most recently generated image as the base
+            # reference for the edit (this is the actual fix — the
+            # previous version passed the whole result dict here, which
+            # would have crashed the moment someone tried to edit).
+            reference_images = []
+
+            for generated in state.get("generated_images", []):
+                job_id = extract_job_id(generated)
+                if job_id:
+                    reference_images.append(f"job:{job_id}")
+                    break  # only need the latest one as the base reference
+
+            # Allow the user to ALSO attach a new image at edit time,
+            # up to the overall cap.
+            new_uploads = state.get("reference_images", [])
+            remaining_slots = max(MAX_IMAGE_REFERENCE_IMAGES - len(reference_images), 0)
+            reference_images += new_uploads[:remaining_slots]
+
         creative_result = run_creative_workflow(
-            user_intent=state["user_intent"],
-            reference_images=state["generated_images"],
+            user_intent=user_intent,
+            reference_images=reference_images,
             edit_request=review.edit_request,
             final_prompt=state["final_prompt"],
+            on_prompt_ready=on_prompt_ready,
         )
+
+        if creative_result.get("generation_error"):
+
+            reply = AIMessage(
+                content=(
+                    "Sorry, I couldn't update that this time.\n\n"
+                    "Please try again in a moment."
+                )
+            )
+
+            return {
+                **state,
+                "messages": [reply],
+            }
 
         reply = AIMessage(
             content=(
-                "I've updated the image based on your feedback.\n\n"
+                "I've updated it based on your feedback.\n\n"
                 "Take a look and let me know if you'd like to make any more changes."
             )
         )
 
         return {
-            **state,
             "messages": [reply],
-            "generated_images": creative_result["generated_images"],
+            "generated_images": creative_result.get("generated_images", state.get("generated_images", [])),
+            "generated_videos": creative_result.get("generated_videos", state.get("generated_videos", [])),
             "final_prompt": creative_result["final_prompt"],
+            # Consumed — clear so a stale upload doesn't linger into the
+            # next edit round.
+            "reference_images": [],
         }
 
 
@@ -298,7 +381,15 @@ def handle_review(state):
 # Main Brain Node
 # -------------------------------------------------------
 
-def brain(state):
+def brain(state, on_prompt_ready=None):
+    """
+    on_prompt_ready is an optional callback(prompt: str) forwarded down
+    into the creative workflow (see run_creative_workflow) so a caller
+    like server.py can be notified of the Creative Director's prompt
+    the moment it's ready, ahead of the final generated image/video.
+    It's ignored entirely by the CLI (graphs/conversation_graph.py),
+    which just calls brain(state) with the default of None.
+    """
 
     messages = state["messages"]
 
@@ -318,10 +409,14 @@ def brain(state):
     )
 
     if stage == "ready_to_generate":
-        return handle_generation(intent)
+        return handle_generation(
+            intent,
+            state.get("reference_images", []),
+            on_prompt_ready=on_prompt_ready,
+        )
 
     if stage == "reviewing_image":
-        return handle_review(state)
+        return handle_review(state, on_prompt_ready=on_prompt_ready)
 
     return handle_collection(
         messages,
