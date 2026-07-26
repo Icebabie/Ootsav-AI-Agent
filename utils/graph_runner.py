@@ -42,8 +42,9 @@ def run_creative_workflow(
     # prompt for an edit request. Used below so on_prompt_ready fires
     # only once the Creative Director has actually produced a NEW
     # prompt, not immediately with the stale one still sitting in
-    # initial_state (which stream_mode="values" can yield as its very
-    # first item, before creative_director has even run for an edit).
+    # initial_state (which stream_mode="values" yields as its very
+    # first item, before creative_director has even run — confirmed
+    # with a standalone LangGraph streaming test).
     original_prompt = final_prompt
 
     prompt_sent = False

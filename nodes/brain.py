@@ -325,6 +325,21 @@ def handle_review(state, on_prompt_ready=None):
 
     if review.action == "edit":
 
+        if not review.edit_request:
+            # The user wants to change something but hasn't said what
+            # yet (e.g. "can I ask for a change?"). Ask instead of
+            # guessing and burning a generation on nothing concrete —
+            # stay in reviewing_image so their next message is treated
+            # as the edit request itself.
+            reply = AIMessage(
+                content="Sure! What would you like to change?"
+            )
+
+            return {
+                **state,
+                "messages": [reply],
+            }
+
         user_intent = state["user_intent"]
         is_reel = _is_reel(user_intent)
 

@@ -375,6 +375,9 @@ button, input {
 
 .media-card {
   align-self: flex-start;
+  width: fit-content;   /* size to the media's own intrinsic dimensions,
+                            not a percentage of an auto-width parent —
+                            see the img/video rule below for why */
   max-width: 62%;
   border-radius: var(--radius);
   overflow: hidden;
@@ -383,7 +386,15 @@ button, input {
 
 .media-card img, .media-card video {
   display: block;
-  width: 100%;
+  max-width: 100%;   /* NOT width:100% — with .media-card sized via
+                         width:fit-content, a percentage width here
+                         creates a circular sizing dependency (the card
+                         sizes to its content, the image sizes to the
+                         card) that made real browsers collapse both to
+                         ~0px, leaving only the 1px border visible as a
+                         thin line. max-width lets the image use its own
+                         intrinsic size, capped appropriately instead. */
+  height: auto;
   max-height: 480px;
   object-fit: cover;
   background: var(--ink-2);

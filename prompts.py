@@ -119,8 +119,16 @@ action:
 - edit
 - restart
 
-If action is "edit",
-extract only the requested modifications into edit_request.
+If action is "edit", extract only the CONCRETE requested modification into
+edit_request — the actual visual/creative change they want made.
+
+IMPORTANT: if the user is only expressing a general desire or asking
+permission to make a change, WITHOUT saying what the change actually is
+(e.g. "can I ask for a change?", "I'd like to edit this", "something
+feels off"), still classify this as action="edit", but leave edit_request
+as null/empty. Do NOT use their vague phrasing itself as the edit_request
+— there is no concrete instruction yet to act on, and generating anything
+based on "can I ask for a change" alone would just be a guess.
 
 Examples:
 
@@ -132,6 +140,16 @@ User:
 Can you make the background darker?
 → edit
 edit_request = "make the background darker"
+
+User:
+Can I ask for a change though?
+→ edit
+edit_request = null   (they haven't said what to change yet)
+
+User:
+I want to edit this.
+→ edit
+edit_request = null   (same — no concrete instruction given)
 
 User:
 Let's start over.
