@@ -216,3 +216,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# User-uploaded reference images (local dev only — never commit these)
+/uploads/
+
+# Higgsfield OAuth tokens, if ever pointed at a project-relative path
+# instead of the default ~/.config location — never commit these, they
+# ARE your Higgsfield login.
+higgsfield_tokens.json
+*.higgsfield_tokens.json

@@ -26,6 +26,7 @@ their MCP surface).
 import asyncio
 import json
 import mimetypes
+import os
 import sys
 import threading
 import webbrowser
@@ -71,7 +72,41 @@ class FileTokenStorage(TokenStorage):
     def __init__(self, path: Path):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._seed_from_env_if_missing()
         self._data: dict[str, Any] = self._read()
+
+    def _seed_from_env_if_missing(self) -> None:
+        """
+        On a deployed host with an ephemeral filesystem (Render, Cloud
+        Run, most free-tier PaaS), this file gets wiped on every cold
+        restart/redeploy. There's also no browser to complete a fresh
+        OAuth login on a headless server.
+
+        Workaround: do the OAuth login once locally (where a browser
+        exists), then set that resulting file's raw JSON content as the
+        HIGGSFIELD_TOKENS_JSON environment variable / secret on the host.
+        On boot, if there's no token file yet but this env var is set,
+        write it to disk first — so the deployed process starts already
+        authorized and only needs to silently refresh from then on,
+        never re-opening a browser.
+        """
+        if self.path.exists():
+            return
+
+        seed = os.getenv("HIGGSFIELD_TOKENS_JSON")
+        if not seed:
+            return
+
+        try:
+            json.loads(seed)  # validate before writing, fail loudly if malformed
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                "HIGGSFIELD_TOKENS_JSON is set but isn't valid JSON — "
+                "make sure you pasted the exact contents of your local "
+                "higgsfield_tokens.json file, not a path to it."
+            ) from e
+
+        self.path.write_text(seed)
 
     def _read(self) -> dict[str, Any]:
         if self.path.exists():

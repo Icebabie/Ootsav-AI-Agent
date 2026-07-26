@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ootsav-ads
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: HIGGSFIELD_TOKENS_JSON
+        sync: false
+      - key: HIGGSFIELD_MCP_URL
+        value: https://mcp.higgsfield.ai/mcp
