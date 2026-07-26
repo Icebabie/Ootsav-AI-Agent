@@ -31,6 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.datastructures import MutableHeaders
 
 from langchain_core.messages import HumanMessage
 
@@ -53,24 +54,57 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def no_cache_headers(request, call_next):
+class NoCacheHeadersMiddleware:
     """
-    Browsers cache static JS/CSS aggressively by default. In local dev,
-    `uvicorn --reload` restarts the Python process on file changes, but
-    that does nothing to the browser's cache of app.js/style.css/
-    index.html — so an updated file on disk can silently keep serving
-    the OLD cached version to an already-open tab, making fixes look
-    like they "didn't work" when they actually just aren't loaded yet.
-    This forces every response (including the static mount below) to
-    never be cached, which matters more than the minor perf cost for a
-    single-user local dev tool like this one.
+    Adds no-cache headers to every response WITHOUT buffering it.
+
+    The previous version of this used `@app.middleware("http")`, which
+    Starlette implements via `BaseHTTPMiddleware`. That class has a
+    well-known limitation: to let you rewrite headers "after" the
+    handler runs, it has to fully consume and buffer the ENTIRE response
+    body first, then replay it. For a normal JSON response that's an
+    invisible perf cost. For our `/api/message` SSE endpoint, it's fatal
+    — every event (`status`, `director_prompt`, `done`) got held in that
+    buffer until the whole multi-second generation finished, then
+    dumped on the browser all at once. That's why the typing indicator
+    never had time to show, "Reading your brief..." never got followed
+    by anything until everything appeared at once, and the whole UI felt
+    frozen instead of live.
+
+    This is a raw ASGI middleware instead: it intercepts only the
+    `http.response.start` message to inject headers, and passes every
+    other ASGI message (each body chunk) straight through untouched —
+    so streaming responses actually stream, chunk by chunk, as they're
+    produced.
     """
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
-    return response
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                headers["Pragma"] = "no-cache"
+                headers["Expires"] = "0"
+                # Insurance for anyone deploying behind nginx/most cloud
+                # reverse proxies: several buffer proxied responses by
+                # default, which would reintroduce the exact same
+                # "everything arrives at once" symptom at the network
+                # layer even with the ASGI-level fix above. This header
+                # is the standard way to opt a response out of that.
+                headers["X-Accel-Buffering"] = "no"
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app.add_middleware(NoCacheHeadersMiddleware)
 
 # Uploaded reference images need to be reachable by URL too, since the
 # frontend shows thumbnails for what's queued up.
@@ -267,7 +301,18 @@ async def send_message(payload: MessageIn):
                 break
             yield _sse(event, data)
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            # Belt-and-suspenders alongside the middleware above — some
+            # proxies/browsers key off headers set directly on the
+            # response object rather than injected by middleware.
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 # Serve the frontend last, so /api/* routes above take precedence.
