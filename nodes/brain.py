@@ -215,6 +215,7 @@ def handle_generation(intent, reference_images=None, on_prompt_ready=None):
         reply = AIMessage(
             content=(
                 "Sorry, I couldn't generate that this time.\n\n"
+                f"Error: {creative_result['generation_error']}\n\n"
                 "Please try again in a moment."
             )
         )
@@ -383,6 +384,7 @@ def handle_review(state, on_prompt_ready=None):
             reply = AIMessage(
                 content=(
                     "Sorry, I couldn't update that this time.\n\n"
+                    f"Error: {creative_result['generation_error']}\n\n"
                     "Please try again in a moment."
                 )
             )
