@@ -23,7 +23,7 @@ from utils.higgsfield_mcp_client import _extract_result_data, higgsfield_mcp
 from utils.image_generation import (
     _resolve_reference_media,
     _find_job_ids,
-    _find_urls,
+    _extract_primary_url,
     _poll_job,
 )
 
@@ -156,9 +156,9 @@ async def _generate_video_async(
                 max_rounds=MAX_VIDEO_POLL_ROUNDS,
                 default_delay=DEFAULT_VIDEO_POLL_DELAY_SECONDS,
             )
-            video_urls = _find_urls(final)
-            if video_urls:
-                final["_video_urls"] = video_urls
+            primary_url = _extract_primary_url(final)
+            if primary_url:
+                final["_video_urls"] = [primary_url]
             results.append(final)
 
         print("\nVideo Generation Finished\n")

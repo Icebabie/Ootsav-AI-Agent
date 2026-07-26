@@ -73,3 +73,27 @@ DEFAULT_REEL_DURATION_SECONDS = int(os.getenv("DEFAULT_REEL_DURATION_SECONDS", "
 # Same caveat as REFERENCE_MEDIA_ROLE above — confirm this is really
 # "image" for whichever model DEFAULT_VIDEO_MODEL ends up being.
 VIDEO_REFERENCE_MEDIA_ROLE = os.getenv("VIDEO_REFERENCE_MEDIA_ROLE", "image")
+
+# --- Brand Reference (hardcoded, first-generation only) --------------------
+# A single image (e.g. Ootsav's logo + a UI screenshot collage) that
+# should automatically ride along as a reference on the FIRST generation
+# of a post/reel — so the user never has to attach it themselves.
+#
+# It is intentionally NOT re-attached during an edit request ("use the
+# same brand logo", "make it brighter", etc.) — at that point the
+# already-generated image is passed back in as the reference instead
+# (see nodes/brain.py's handle_review), and stacking the raw brand image
+# on top of that would just confuse the edit model about what it's
+# editing.
+#
+# To use this: drop your image file at the path below (create the
+# `brand_reference` folder next to this file if it doesn't exist yet)
+# and name it exactly "logo.png" (or change BRAND_REFERENCE_IMAGE_PATH to
+# match your actual filename/extension). If the file isn't there, this
+# feature is simply skipped — nothing else changes.
+BRAND_REFERENCE_IMAGE_PATH = Path(
+    os.getenv(
+        "BRAND_REFERENCE_IMAGE_PATH",
+        str(Path(__file__).resolve().parent / "brand_reference" / "logo.png"),
+    )
+)

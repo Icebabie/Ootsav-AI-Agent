@@ -179,9 +179,10 @@ async def _poll_job(
 
 def _find_urls(data) -> list[str]:
     """
-    Once a job is completed, its result should contain the image URL
-    somewhere — but again, no documented output schema, so this scans
-    for any string value that looks like an http(s) URL.
+    Fallback URL scan: scans for any string value that looks like an
+    http(s) URL, anywhere in the data. Used only when the authoritative
+    shape _extract_primary_url() expects isn't present — see that
+    function for why it's preferred.
     """
     found = []
 
@@ -197,6 +198,34 @@ def _find_urls(data) -> list[str]:
 
     _walk(data)
     return found
+
+
+def _extract_primary_url(data: dict) -> str | None:
+    """
+    Pull out THE one URL that actually points at the finished
+    image/video, instead of every http(s)-looking string anywhere in
+    the completed job (which is what _find_urls() does, and which was
+    the real cause of the frontend showing nothing / the wrong thing —
+    a completed job's data also contains reference-image URLs, a small
+    "_min.webp" thumbnail, etc., all mixed in together).
+
+    Confirmed from a real completed job's raw output: the actual result
+    lives at generation.results.rawUrl (with a smaller generation.
+    results.minUrl thumbnail alongside it — intentionally NOT used
+    here). Falls back to the old blind scan only if that exact shape
+    isn't there, since Higgsfield's output schema isn't formally
+    documented and could differ for other models.
+    """
+    generation = data.get("generation") if isinstance(data.get("generation"), dict) else data
+    results = generation.get("results") if isinstance(generation, dict) else None
+
+    if isinstance(results, dict):
+        raw_url = results.get("rawUrl") or results.get("raw_url") or results.get("url")
+        if raw_url:
+            return raw_url
+
+    urls = _find_urls(data)
+    return urls[0] if urls else None
 
 
 def generation_succeeded(results, url_key: str) -> bool:
@@ -316,9 +345,9 @@ async def _generate_image_async(
         for job_id in job_ids:
             print(f"\nPolling job {job_id}...")
             final = await _poll_job(job_id)
-            image_urls = _find_urls(final)
-            if image_urls:
-                final["_image_urls"] = image_urls
+            primary_url = _extract_primary_url(final)
+            if primary_url:
+                final["_image_urls"] = [primary_url]
             results.append(final)
 
         print("\nGeneration Finished\n")

@@ -23,7 +23,6 @@ const renderedImageUrls = new Set();
 const renderedVideoUrls = new Set();
 let currentSlateEl = null;       // the in-progress Director's Slate, if any
 let typingEl = null;              // the "..." typing indicator bubble, if showing
-let statusEl = null;              // the current transient status line, if any
 
 const STAGE_LABELS = {
   collecting_required_fields: "collecting brief",
@@ -47,31 +46,13 @@ function addBubble(role, text) {
   return el;
 }
 
-function setStatus(text) {
-  // A single transient line (like "Reading your brief...") that gets
-  // replaced/cleared rather than piling up. Previously this created a
-  // brand-new permanent bubble every time and nothing ever removed it —
-  // which is why "Reading your brief..." stayed on screen forever,
-  // sitting awkwardly above whatever rendered after it.
-  if (statusEl) {
-    statusEl.textContent = text;
-    scrollToBottom();
-    return statusEl;
-  }
+function addStatus(text) {
   const el = document.createElement("div");
   el.className = "bubble status";
   el.textContent = text;
   messagesEl.appendChild(el);
   scrollToBottom();
-  statusEl = el;
   return el;
-}
-
-function clearStatus() {
-  if (statusEl) {
-    statusEl.remove();
-    statusEl = null;
-  }
 }
 
 function showTyping() {
@@ -106,7 +87,7 @@ function addSlate(prompt) {
       <div class="slate-prompt"></div>
       <div class="slate-generating">
         <span class="dot-pulse"></span>
-        <span class="generating-text">Sending this to generation...</span>
+        <span class="generating-text">Generating your creative...</span>
       </div>
     </div>
   `;
@@ -123,38 +104,28 @@ function finishSlate(el) {
 }
 
 function addMediaCard(url, kind) {
-  const el = document.createElement("div");
-  el.className = "media-card";
+  // NOT rendering an <img>/<video> element at all anymore — instead a
+  // plain link the user clicks to open the raw URL in a new tab. This
+  // sidesteps the "generated media silently doesn't display" problem
+  // entirely, since there's no image/video element that can fail to
+  // load in the first place.
+  const el = document.createElement("a");
+  el.className = "media-link";
+  el.href = url;
+  el.target = "_blank";
+  el.rel = "noopener";
 
-  const mediaEl = document.createElement(kind === "video" ? "video" : "img");
-  mediaEl.src = url;
-  if (kind === "video") {
-    mediaEl.controls = true;
-    mediaEl.setAttribute("playsinline", "");
-  } else {
-    mediaEl.alt = "Generated creative";
-  }
+  const icon = kind === "video" ? "▶" : "🖼";
+  const label = kind === "video" ? "Generated video ready" : "Generated image ready";
 
-  // If the URL doesn't actually load (expired signed URL, auth
-  // required, network hiccup), show something visible instead of a
-  // silently collapsed card — and log the URL so it's easy to check
-  // directly (e.g. open it in a new tab, or curl it) if this happens.
-  mediaEl.addEventListener(
-    "error",
-    () => {
-      console.error(`Generated ${kind} failed to load:`, url);
-      el.classList.add("media-card-broken");
-      el.innerHTML = `
-        <div class="media-broken">
-          <div class="media-broken-title">Couldn't load the generated ${kind}</div>
-          <a href="${url}" target="_blank" rel="noopener noreferrer">Open it directly →</a>
-        </div>
-      `;
-    },
-    { once: true }
-  );
+  el.innerHTML = `
+    <span class="media-link-icon">${icon}</span>
+    <span class="media-link-text">
+      <span class="media-link-title">${label}</span>
+      <span class="media-link-sub">Click to open in a new tab</span>
+    </span>
+  `;
 
-  el.appendChild(mediaEl);
   messagesEl.appendChild(el);
   scrollToBottom();
 }
@@ -206,8 +177,7 @@ function renderFullState(state) {
   renderedImageUrls.clear();
   renderedVideoUrls.clear();
   renderedCount = 0;
-  typingEl = null;  // the node above was just wiped out with innerHTML = ""
-  statusEl = null;  // same — its DOM node is gone too
+  typingEl = null; // the node above was just wiped out with innerHTML = ""
 
   for (const m of state.messages) {
     addBubble(m.role === "user" ? "user" : "assistant", m.content);
@@ -237,7 +207,7 @@ async function sendMessage(text) {
     });
   } catch (err) {
     hideTyping();
-    setStatus(`Couldn't reach the server: ${err}`);
+    addStatus(`Couldn't reach the server: ${err}`);
     textInputEl.disabled = false;
     sendBtn.disabled = false;
     return;
@@ -282,12 +252,10 @@ function handleEvent(eventName, data) {
   hideTyping(); // any real event means something is actually happening now
 
   if (eventName === "status") {
-    setStatus(data.message);
+    addStatus(data.message);
   } else if (eventName === "director_prompt") {
-    clearStatus(); // the slate below takes over showing progress
     currentSlateEl = addSlate(data.final_prompt);
   } else if (eventName === "done") {
-    clearStatus();
     finishSlate(currentSlateEl);
     currentSlateEl = null;
 
@@ -302,10 +270,9 @@ function handleEvent(eventName, data) {
     renderNewMedia(data);
     applySidebar(data);
   } else if (eventName === "error") {
-    clearStatus();
     finishSlate(currentSlateEl);
     currentSlateEl = null;
-    setStatus(`Something went wrong: ${data.message}`);
+    addStatus(`Something went wrong: ${data.message}`);
   }
 }
 
@@ -317,7 +284,7 @@ async function uploadFile(file) {
 
   const response = await fetch("/api/upload", { method: "POST", body: formData });
   if (!response.ok) {
-    setStatus("That upload didn't go through — try again?");
+    addStatus("That upload didn't go through — try again?");
     return;
   }
   const state = await response.json();

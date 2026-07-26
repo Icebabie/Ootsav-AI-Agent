@@ -31,7 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from langchain_core.messages import HumanMessage
 
@@ -56,49 +56,53 @@ app.add_middleware(
 
 class NoCacheHeadersMiddleware:
     """
-    Adds no-cache headers to every response WITHOUT buffering it.
+    Raw ASGI middleware (NOT Starlette's BaseHTTPMiddleware).
 
-    The previous version of this used `@app.middleware("http")`, which
-    Starlette implements via `BaseHTTPMiddleware`. That class has a
-    well-known limitation: to let you rewrite headers "after" the
-    handler runs, it has to fully consume and buffer the ENTIRE response
-    body first, then replay it. For a normal JSON response that's an
-    invisible perf cost. For our `/api/message` SSE endpoint, it's fatal
-    — every event (`status`, `director_prompt`, `done`) got held in that
-    buffer until the whole multi-second generation finished, then
-    dumped on the browser all at once. That's why the typing indicator
-    never had time to show, "Reading your brief..." never got followed
-    by anything until everything appeared at once, and the whole UI felt
-    frozen instead of live.
+    BaseHTTPMiddleware — what `@app.middleware("http")` sugar-compiles
+    to — has a well-documented gotcha: to let you edit response headers
+    *after* your route handler runs, it has to fully read and buffer the
+    ENTIRE response body first, then replay it back out. For a normal
+    JSON response you'd never notice. For /api/message's
+    StreamingResponse (our SSE endpoint), it meant every event —
+    `status`, `director_prompt`, `done` — sat in that buffer until the
+    whole multi-second generation finished, then all landed on the
+    browser in one dump at the very end, instead of trickling in as
+    they actually happened. That's why the "generating..." indicator
+    never had a chance to show and why things felt frozen until the
+    very end.
 
-    This is a raw ASGI middleware instead: it intercepts only the
-    `http.response.start` message to inject headers, and passes every
-    other ASGI message (each body chunk) straight through untouched —
-    so streaming responses actually stream, chunk by chunk, as they're
-    produced.
+    This version only touches the `http.response.start` ASGI message
+    (to inject the headers) and passes every other message — i.e. every
+    SSE chunk — straight through untouched, so real streaming actually
+    reaches the browser as it happens.
     """
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp):
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                headers["Pragma"] = "no-cache"
-                headers["Expires"] = "0"
-                # Insurance for anyone deploying behind nginx/most cloud
-                # reverse proxies: several buffer proxied responses by
-                # default, which would reintroduce the exact same
-                # "everything arrives at once" symptom at the network
-                # layer even with the ASGI-level fix above. This header
-                # is the standard way to opt a response out of that.
-                headers["X-Accel-Buffering"] = "no"
+                headers = message.setdefault("headers", [])
+                extra = {
+                    b"cache-control": b"no-cache, no-store, must-revalidate",
+                    b"pragma": b"no-cache",
+                    b"expires": b"0",
+                    # Several reverse proxies (nginx, some cloud
+                    # platforms) buffer proxied responses by default,
+                    # which would silently reintroduce the exact same
+                    # "everything arrives at once" symptom at the
+                    # network layer even with the fix above in place.
+                    b"x-accel-buffering": b"no",
+                }
+                existing_keys = {k.lower() for k, _ in headers}
+                for key, value in extra.items():
+                    if key not in existing_keys:
+                        headers.append((key, value))
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -145,8 +149,10 @@ def _extract_media_urls(generation_results) -> list[str]:
     generated_images / generated_videos hold whatever job_status last
     returned per job, with a convenience "_image_urls" / "_video_urls"
     key added when a URL was found (see utils/image_generation.py and
-    utils/video_generation.py). Flatten that down to a plain URL list
-    for the frontend.
+    utils/video_generation.py — as of this round, that key holds just
+    the ONE authoritative rawUrl for the job, not every URL-looking
+    string in the response). Flatten that down to a plain URL list for
+    the frontend.
     """
     urls: list[str] = []
     for item in generation_results or []:
@@ -239,7 +245,8 @@ async def send_message(payload: MessageIn):
     Server-Sent Events stream for one chat turn.
 
     Events:
-      status          - transient status text (e.g. "Thinking...")
+      status          - transient status text (e.g. "Thinking...",
+                         "Generating your creative...")
       director_prompt - the Creative Director's final_prompt, sent as
                          soon as it's ready, ahead of the (slower)
                          image/video generation step
@@ -251,6 +258,15 @@ async def send_message(payload: MessageIn):
 
     def on_prompt_ready(prompt: str):
         event_queue.put(("director_prompt", {"final_prompt": prompt}))
+        # The Creative Director's brief is ready; the (much slower)
+        # image/video generation + polling step is what's about to run
+        # next. Tell the frontend explicitly so it can show a
+        # generating indicator that actually stays up for that whole
+        # window instead of only flashing for an instant.
+        event_queue.put((
+            "status",
+            {"message": "Generating your creative — this can take a minute..."},
+        ))
 
     def worker():
         try:
@@ -305,9 +321,6 @@ async def send_message(payload: MessageIn):
         event_stream(),
         media_type="text/event-stream",
         headers={
-            # Belt-and-suspenders alongside the middleware above — some
-            # proxies/browsers key off headers set directly on the
-            # response object rather than injected by middleware.
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",

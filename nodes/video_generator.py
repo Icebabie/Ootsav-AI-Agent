@@ -1,4 +1,5 @@
 from utils.video_generation import generate_video
+from utils.helpers import get_brand_reference_image
 from config import MAX_VIDEO_REFERENCE_IMAGES
 
 
@@ -7,6 +8,15 @@ def video_generator(state):
         print("\n🎬 Video Generator running...\n")
 
         reference_images = state.get("reference_images", [])
+        is_edit = bool(state.get("edit_request"))
+
+        if not is_edit:
+            # First generation only — see nodes/image_generator.py for
+            # why edits don't also get the raw brand image.
+            brand_reference = get_brand_reference_image()
+            if brand_reference and brand_reference not in reference_images:
+                reference_images = [brand_reference] + reference_images
+
         if len(reference_images) > MAX_VIDEO_REFERENCE_IMAGES:
             print(f"Note: trimming reference images to {MAX_VIDEO_REFERENCE_IMAGES} for video generation.")
             reference_images = reference_images[:MAX_VIDEO_REFERENCE_IMAGES]
