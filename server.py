@@ -52,6 +52,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def no_cache_headers(request, call_next):
+    """
+    Browsers cache static JS/CSS aggressively by default. In local dev,
+    `uvicorn --reload` restarts the Python process on file changes, but
+    that does nothing to the browser's cache of app.js/style.css/
+    index.html — so an updated file on disk can silently keep serving
+    the OLD cached version to an already-open tab, making fixes look
+    like they "didn't work" when they actually just aren't loaded yet.
+    This forces every response (including the static mount below) to
+    never be cached, which matters more than the minor perf cost for a
+    single-user local dev tool like this one.
+    """
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
 # Uploaded reference images need to be reachable by URL too, since the
 # frontend shows thumbnails for what's queued up.
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")

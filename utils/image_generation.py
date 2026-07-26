@@ -108,10 +108,18 @@ def _find_job_ids(data) -> list[str]:
     own unrelated "id" field (the preset's id, not a job id). Walking
     into it caused a real bug: polling job_status on a preset id for the
     full timeout window since it was never a real job.
+
+    Also skips "medias" — confirmed via a live run with a reference
+    image: the submit response echoes the reference image back under
+    params.medias[].data.id (the media_id, not a job id). Without this
+    skip, that media_id got treated as a second "job", polled 15 times
+    to a timeout, and cluttered generated_images with a bogus
+    {"jobId": <media_id>, "status": "timed_out_after_polling"} entry
+    alongside the real, successful result.
     """
     found = []
     keys_of_interest = {"jobId", "job_id", "id"}
-    skip_keys = {"notice", "preset"}
+    skip_keys = {"notice", "preset", "medias"}
 
     def _walk(node):
         if isinstance(node, dict):

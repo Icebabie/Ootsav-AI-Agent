@@ -38,20 +38,31 @@ def run_creative_workflow(
         "edit_request": edit_request,
     }
 
+    # What we started with — "" for a fresh generation, the previous
+    # prompt for an edit request. Used below so on_prompt_ready fires
+    # only once the Creative Director has actually produced a NEW
+    # prompt, not immediately with the stale one still sitting in
+    # initial_state (which stream_mode="values" can yield as its very
+    # first item, before creative_director has even run for an edit).
+    original_prompt = final_prompt
+
     prompt_sent = False
     final_state = initial_state
 
     for state_update in creative_graph.stream(initial_state, stream_mode="values"):
         final_state = state_update
 
+        current_prompt = state_update.get("final_prompt")
+        prompt_changed = bool(current_prompt) and current_prompt != original_prompt
+
         if (
             on_prompt_ready is not None
             and not prompt_sent
-            and state_update.get("final_prompt")
+            and prompt_changed
             and not state_update.get("generated_images")
             and not state_update.get("generated_videos")
         ):
-            on_prompt_ready(state_update["final_prompt"])
+            on_prompt_ready(current_prompt)
             prompt_sent = True
 
     return final_state
