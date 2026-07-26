@@ -99,6 +99,9 @@ Examples:
 If the user explicitly says there is nothing else to add, return an empty list.
 
 Do not duplicate information already stored in the other fields.
+
+IMPORTANT NOTE: when the user generates a new creative, there is a reference image pre-supplied each time (hardcoded in the code), it contains the Ootsav logo and multiple screenshots of the Ootsav App's UI - showing the app's working like creating a new event, generating invitations, RSVP window for tracking, managing accomodation and transport. You have to make sure to tell the image generation model to keep the Ootsav logo and if the user wants or if you think it is appropriate, include the screenshots of the app's UI in the final generated image. The pre-supplied reference image will not be passed during editing stage.
+
 """
 
 REVIEW_INTENT_PROMPT = """

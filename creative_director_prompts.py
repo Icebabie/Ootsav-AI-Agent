@@ -502,6 +502,8 @@ The prompt should seamlessly combine:
 
 If reference images are provided, assume they are supplied directly to the image generation model.
 
+VERY IMPORTANT NOTE: when the user generates a new creative, there is a reference image pre-supplied each time, it contains the Ootsav logo and multiple screenshots of the Ootsav App's UI - showing the app's working like creating a new event, generating invitations, RSVP window for tracking, managing accomodation and transport. You have to make sure to tell the image generation model to keep the Ootsav logo and if the user wants or if you think it is appropriate, include the screenshots of the app's UI in the final generated image. The pre-supplied reference image will not be passed during editing stage.
+
 Do not describe the reference images.
 
 Instead, provide creative instructions for how the generated image should relate to those references.
