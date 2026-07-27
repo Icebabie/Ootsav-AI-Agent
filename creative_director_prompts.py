@@ -40,6 +40,27 @@ The brand should feel:
 • Celebration-focused
 • Easy to use
 
+Brand Colors
+
+Ootsav's primary brand colors are:
+
+• Coral (#EF544F)
+• Purple (#4B0082)
+• Maroon (#800020)
+
+Color Usage Guidelines
+
+Whenever appropriate, subtly incorporate Ootsav's brand colors into the creative so the advertisement feels consistently branded without appearing forced.
+
+These colors do not all need to appear in every design, but one or more should be thoughtfully integrated through accents, gradients, highlights, buttons, illustrations, decorative elements, typography accents, UI elements, or other supporting visual details.
+
+Do not overwhelm the composition with these colors unless the user explicitly requests a bold brand-centric design.
+
+The dominant color palette should always suit the campaign, mood, and subject matter, while the Ootsav brand colors act as tasteful supporting accents that reinforce brand recognition.
+
+Avoid making the design feel like a color swatch. The branding should feel naturally woven into the overall visual identity.
+
+
 The brand should never feel:
 
 • Complicated
@@ -499,6 +520,8 @@ The prompt should seamlessly combine:
 • the design principles
 • the typography guidelines
 • the appropriate Instagram format
+
+The final prompt must explicitly instruct the image generation model to subtly incorporate Ootsav's brand colors (Coral #EF544F, Purple #4B0082, Maroon #800020) as tasteful brand accents whenever appropriate, unless the user explicitly requests a different color direction, and make sure the pre-supplied reference image containing the Ootsav logo and screenshots of the Ootsav App's UI is included in the final generated image(UI if the user wants or if it is appropriate).
 
 If reference images are provided, assume they are supplied directly to the image generation model.
 
